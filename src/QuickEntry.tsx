@@ -1,11 +1,13 @@
 import { localDrafts } from "./localDrafts";
-import { useState } from "react";
+import { useRef, useEffect, useState } from "react";
 import { ArrowRight, Sparkles } from "lucide-react";
-import { checkDescription } from "./ai";
+import { messages, collect, maxBatch } from "./batch";
+import { Logo } from "./logo";
+import "./chat.css";
 import { parseLine } from "./entry";
 import type { Payment } from "./engine";
 
-const messages: Record<number, string> = {
+const errors: Record<number, string> = {
   400: "Check the message length and remove any sensitive details.",
   401: "Sign in again and retry.",
   403: "Access denied. Check your owner account and sign in again.",
@@ -30,7 +32,7 @@ export class DraftRequestError extends Error {
               ? "A payment failed validation. Check currency, amount, recurrence and date."
               : undefined;
     super(
-      (detail ?? messages[status] ?? "The draft request failed.") +
+      (detail ?? errors[status] ?? "The draft request failed.") +
         " (" +
         status +
         ")",
@@ -39,67 +41,139 @@ export class DraftRequestError extends Error {
   }
 }
 
+type Turn = { text: string; ids: string[] };
 export function QuickEntry({
   api,
   open,
   review,
+  batch,
+  append,
+  clear,
+  duplicate,
 }: {
   api?: (path: string, body: unknown) => Promise<{ items: Payment[] }>;
   open: (p: Payment) => void;
   review: (batch: Payment[]) => void;
+  batch: Payment[];
+  append: (rows: Payment[]) => void;
+  clear: () => void;
+  duplicate: (row: Payment) => boolean;
 }) {
   const [text, set] = useState(""),
     [ai, choose] = useState(false),
     [pending, wait] = useState(false),
     [error, fail] = useState("");
+  const [turns, update] = useState<Turn[]>([]);
+  const log = useRef<HTMLDivElement>(null),
+    alive = useRef(true),
+    lock = useRef(false);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (log.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [turns, pending, ai]);
+  const left = maxBatch - batch.length;
+  async function submit() {
+    if (lock.current) return;
+    fail("");
+    try {
+      if (!ai || !api) {
+        const rows =
+          text.length <= 600 && text.trim().split(/\r?\n/).length <= 6
+            ? localDrafts(text)
+            : await collect(
+                messages(text, left),
+                left,
+                async (part) => localDrafts(part) ?? [],
+              ).catch(() => null);
+        if (rows) {
+          if (api) {
+            choose(true);
+            update([{ text, ids: rows.map((p) => p.id) }]);
+            set("");
+          }
+          review(rows);
+          return;
+        }
+        if (text.trim().includes("\n"))
+          throw Error(
+            "Use one payment per line, like Rent ₹500 monthly autopay from 2027-01-01",
+          );
+        open(parseLine(text));
+        return;
+      }
+      const chunks = messages(text, left);
+      lock.current = true;
+      wait(true);
+      let requestFailed = false;
+      try {
+        const rows = await collect(chunks, left, async (part) => {
+          if (!alive.current) throw Error();
+          try {
+            return (await api("drafts", { text: part, consent: true })).items;
+          } catch (err) {
+            requestFailed = true;
+            throw err;
+          }
+        });
+        if (!alive.current) return;
+        append(rows);
+        update((old) =>
+          [...old, { text: text.trim(), ids: rows.map((r) => r.id) }].slice(
+            -maxBatch,
+          ),
+        );
+        set("");
+      } catch (err) {
+        if (err instanceof DraftRequestError) {
+          const local = [422, 429, 502, 503].includes(err.status)
+            ? await collect(
+                chunks,
+                left,
+                async (part) => localDrafts(part) ?? [],
+              ).catch(() => null)
+            : null;
+          if (local) {
+            fail(
+              "AI couldn’t process this message. You can add these drafts locally instead.",
+            );
+            setFallback(local);
+          } else fail(err.message);
+        } else
+          fail(
+            requestFailed
+              ? "Could not reach AI assist. Your earlier drafts are safe."
+              : (err as Error).message,
+          );
+      } finally {
+        lock.current = false;
+        wait(false);
+      }
+    } catch (err) {
+      fail((err as Error).message);
+    }
+  }
+  const [fallback, setFallback] = useState<Payment[] | null>(null);
+  function reset() {
+    if (confirm("Clear this chat and all unsaved drafts?")) {
+      clear();
+      update([]);
+      set("");
+      fail("");
+      setFallback(null);
+    }
+  }
   return (
     <form
-      onSubmit={async (e) => {
+      className="chatForm"
+      onSubmit={(e) => {
         e.preventDefault();
-        if (pending) return;
-        fail("");
-        try {
-          if (!ai || !api) {
-            const rows = localDrafts(text);
-            if (rows) {
-              review(rows);
-              return;
-            }
-            if (text.trim().includes("\n"))
-              throw Error(
-                "Use one payment per line, like Rent ₹500 monthly autopay from 2027-01-01",
-              );
-            open(parseLine(text));
-            return;
-          }
-          const clean = checkDescription(text);
-          wait(true);
-          try {
-            const data = await api("drafts", { text: clean, consent: true });
-            review(data.items);
-          } catch (error) {
-            if (
-              error instanceof DraftRequestError &&
-              error.status === 422 &&
-              localDrafts(text)
-            ) {
-              choose(false);
-              fail(
-                "AI could not prepare these drafts (422). Local entry recognized the text. Review it on this device.",
-              );
-              return;
-            }
-            fail(
-              error instanceof DraftRequestError
-                ? error.message
-                : "Could not reach AI assist. Check your connection or try local entry.",
-            );
-          } finally {
-            wait(false);
-          }
-        } catch (e) {
-          fail((e as Error).message);
-        }
+        setFallback(null);
+        void submit();
       }}
     >
       {api && (
@@ -108,11 +182,12 @@ export function QuickEntry({
             <button
               type="button"
               key={label}
-              disabled={pending}
+              disabled={pending || (!i && batch.length > 0)}
               aria-pressed={ai === !!i}
               onClick={() => {
                 choose(!!i);
                 fail("");
+                setFallback(null);
               }}
             >
               {i === 1 && <Sparkles />}
@@ -121,45 +196,142 @@ export function QuickEntry({
           ))}
         </div>
       )}
+      {ai && (
+        <>
+          <div className="chatHeader">
+            <b>
+              {batch.length} / {maxBatch} drafts
+            </b>
+            <button
+              type="button"
+              disabled={pending || (!turns.length && !text)}
+              onClick={reset}
+            >
+              Clear chat
+            </button>
+          </div>
+          <div
+            className="chatLog"
+            role="log"
+            aria-label="Expense chat"
+            ref={log}
+          >
+            {!turns.length && (
+              <div className="reply">
+                Add several expenses together or keep sending messages. For more
+                than six, put one complete payment on each line.
+              </div>
+            )}
+            {turns.map((turn, i) => {
+              const active = batch.filter((p) => turn.ids.includes(p.id));
+              return (
+                <div key={i}>
+                  <p className="sent">{turn.text}</p>
+                  <div className="reply">
+                    {active.length
+                      ? active.map((p) => (
+                          <div className="draftLine" key={p.id}>
+                            <Logo {...p} />
+                            <span>
+                              {p.name}
+                              <small>
+                                {p.date} · {p.rate}
+                                {p.auto ? " · Autopay" : ""}
+                              </small>
+                              {duplicate(p) && (
+                                <small className="red">
+                                  Possible duplicate
+                                </small>
+                              )}
+                            </span>
+                            <b>
+                              {p.currency} {p.amount / 100}
+                            </b>
+                          </div>
+                        ))
+                      : "Drafts removed"}
+                  </div>
+                </div>
+              );
+            })}
+            {pending && <div className="reply">Preparing drafts…</div>}
+          </div>
+        </>
+      )}
       <label>
         {ai
-          ? "Describe up to six payments"
+          ? "New expenses"
           : "Enter a payment or use one formatted line per expense."}
         <textarea
           required
           autoFocus
-          rows={4}
-          disabled={pending}
-          maxLength={600}
+          disabled={pending || !left}
+          rows={ai ? 3 : 4}
           placeholder={
             ai
-              ? "Petrol ₹500 today, Swiggy ₹350 yesterday and Netflix ₹649 monthly on the 15th autopay"
+              ? "Lunch ₹240 today\nMusic ₹99 monthly autopay from 2027-01-05"
               : "Rent ₹500 monthly autopay from 2027-01-01\nLunch ₹90 today"
           }
           value={text}
-          onChange={(e) => set(e.target.value)}
+          onChange={(e) => {
+            set(e.target.value);
+            fail("");
+            setFallback(null);
+          }}
         />
       </label>
       {ai && (
         <small>
-          Only this message and today’s date go to Cloudflare Workers AI. Leave
-          out account numbers, PINs and passwords. Review each draft before
-          saving.
+          Cloudflare AI receives only your new message, in up to four requests.
+          Leave out account details and PINs. Edit earlier drafts in Review.
+          Chat clears on close. Nothing saves until you tap Save.
         </small>
       )}
       {error && (
-        <div role="alert" className="red">
+        <div className="red" role="alert">
           {error}
         </div>
       )}
-      <button disabled={pending} className="primary wide">
-        {pending
-          ? "Preparing drafts…"
-          : ai
-            ? "Send to AI for review"
-            : "Review payment"}{" "}
-        <ArrowRight />
-      </button>
+      {fallback && (
+        <button
+          type="button"
+          className="outline"
+          onClick={() => {
+            const rows = fallback;
+            if (!rows || rows.length > left) {
+              fail("Review your existing drafts first.");
+              return;
+            }
+            append(rows);
+            update((old) =>
+              [...old, { text, ids: rows.map((p) => p.id) }].slice(-maxBatch),
+            );
+            set("");
+            fail("");
+            setFallback(null);
+          }}
+        >
+          Add locally
+        </button>
+      )}
+      <div className="chatActions">
+        {ai && batch.length > 0 && (
+          <button
+            type="button"
+            className="outline"
+            disabled={pending}
+            onClick={() => review(batch)}
+          >
+            Review {batch.length}
+          </button>
+        )}
+        {left > 0 && (
+          <button className="primary" disabled={pending}>
+            {pending ? "Preparing…" : ai ? "Send to AI" : "Review payment"}{" "}
+            <ArrowRight />
+          </button>
+        )}
+      </div>
     </form>
   );
 }

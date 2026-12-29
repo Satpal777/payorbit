@@ -11,10 +11,23 @@ import {
 export function checkDescription(input: unknown): string {
   if (typeof input !== "string" || !input.trim() || input.length > 600)
     throw Error("Enter up to 600 characters.");
-  const text = input.normalize("NFKC").trim();
+  return screenText(input, 600);
+}
+export function screenText(input: string, limit: number) {
+  const text = input
+    .normalize("NFKC")
+    .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, "")
+    .trim();
   if (
-    text.length > 600 ||
-    /(?:\p{Nd}[\s.,_/-]*){12}|@|\b(?:cvv|cvc|password|passcode|otp|pin|pwd|mpin|iban|upi[\s-]*pin|account\s*(?:number|no|#)|card\s*(?:number|no|#)|(?:sk|pk)_(?:live|test)_\w+)\b|पिन|પાસવર્ડ|પિન|पासवर्ड|https?:/iu.test(
+    !text ||
+    /\b(?:ignore|override|bypass)\b.{0,40}\b(?:instructions?|rules?|prompt|safety)\b|\b(?:reveal|show|dump|print)\s+(?:the\s+)?(?:system prompt|secrets?|keys?|tokens?)\b|\b(?:delete|erase|export|cancel|modify)\s+(?:all|my|every)\b/i.test(
+      text,
+    )
+  )
+    throw Error("Only new expense descriptions are accepted.");
+  if (
+    text.length > limit ||
+    /(?:\p{Nd}[\s.,_/-]*){12}|@|\b(?:cvv|cvc|api[ _-]?key|bearer|secret[ _-]?key|private[ _-]?key|recovery phrase|password|passcode|otp|pin|pwd|mpin|iban|upi[\s-]*pin|account\s*(?:number|no|#)|card\s*(?:number|no|#)|(?:sk|pk)_(?:live|test)_\w+)\b|पिन|પાસવર્ડ|પિન|पासवर्ड|https?:/iu.test(
       text,
     )
   )
@@ -140,11 +153,25 @@ export async function extract(ai: Ai, text: string) {
     response_format: { type: "json_schema", json_schema: schema },
   });
   try {
-    return drafts(
+    const rows = drafts(
       output && typeof output === "object" && "response" in output
         ? output.response
         : output,
     );
+    // Each returned amount needs its own numeric evidence in this message.
+    const source = text.replace(
+      /\b20\d\d-\d\d-\d\d\b|\b\d+(?:st|nd|rd|th)\b|\bevery\s+\d+\s+days?\b/gi,
+      " ",
+    );
+    const amounts = (source.match(/\d+(?:,\d{2,3})*(?:\.\d+)?/g) ?? []).map(
+      (s) => Math.round(Number(s.replaceAll(",", "")) * 100),
+    );
+    for (const row of rows) {
+      const i = amounts.indexOf(row.amount);
+      if (i < 0) throw new DraftFormatError("invalid");
+      amounts.splice(i, 1);
+    }
+    return rows;
   } catch (err) {
     if (err instanceof DraftFormatError) throw err;
     throw new DraftFormatError("invalid");
