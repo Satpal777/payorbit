@@ -1,6 +1,6 @@
 # PayOrbit · personal calendar, first build
 
-See [SETUP.md](SETUP.md) for manual deployment from your computer using Wrangler login.
+See [SETUP.md](SETUP.md) for Cloudflare Workers Builds or manual deployment.
 
 Use fictional data until live sign-in, recovery and reminders have been tested. This application only tracks planned payments. Auto-paid is an assumption about the scheduled day. No bank is contacted.
 

@@ -5,6 +5,8 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import worker from "../src/worker.ts";
 import { blank } from "../src/engine.ts";
+// Let Clerk use the mocked fetch for key discovery in this isolated test process.
+process.env.NODE_ENV = "test";
 const origin = "https://payorbit.example";
 const req = (token, body) =>
   new Request(origin + "/api/book", {
@@ -14,7 +16,7 @@ const req = (token, body) =>
   });
 test("anonymous denied", async () =>
   assert.equal((await worker.fetch(req(""), {})).status, 403));
-test("authorized read/write, encrypted at rest, conflict, wrong user denied", async () => {
+test("authorized read/write, encrypted at rest, conflict, wrong user denied", async (t) => {
   const { publicKey, privateKey } = generateKeyPairSync("rsa", {
     modulusLength: 2048,
   });
@@ -30,7 +32,7 @@ test("authorized read/write, encrypted at rest, conflict, wrong user denied", as
       }),
     },
     APP_ORIGIN: origin,
-    CLERK_JWT_KEY: publicKey.export({ type: "spki", format: "pem" }),
+    CLERK_SECRET_KEY: randomBytes(24).toString("hex"),
     OWNER_ID: "user_fake",
     VAULT_KEY: randomBytes(32).toString("base64"),
   };
@@ -53,12 +55,41 @@ test("authorized read/write, encrypted at rest, conflict, wrong user denied", as
     data +
     "." +
     sign("RSA-SHA256", Buffer.from(data), privateKey).toString("base64url");
+  let lookup;
+  t.mock.method(globalThis, "fetch", async (input, init) => {
+    const request = new Request(input, init);
+    lookup = [request.url, request.headers.get("authorization")];
+    return Response.json({
+      keys: [
+        {
+          ...publicKey.export({ format: "jwk" }),
+          kid: "local",
+          alg: "RS256",
+          use: "sig",
+        },
+      ],
+    });
+  });
   const book = {
     budget: 5000,
     items: [{ ...blank(), amount: 100, name: "SyntheticRecord" }],
   };
   const post = () => worker.fetch(req(jwt, { book, rev: 0 }), env);
   assert.equal((await post()).status, 200);
+  assert.deepEqual(lookup, [
+    "https://api.clerk.com/v1/jwks",
+    "Bearer " + env.CLERK_SECRET_KEY,
+  ]);
+  for (const override of [
+    { CLERK_SECRET_KEY: "" },
+    { OWNER_ID: "" },
+    { APP_ORIGIN: "https://other.example" },
+  ]) {
+    assert.equal(
+      (await worker.fetch(req(jwt), { ...env, ...override })).status,
+      403,
+    );
+  }
   assert(
     !Buffer.from(db.prepare("SELECT data FROM vault").get().data).includes(
       "SyntheticRecord",
