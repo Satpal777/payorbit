@@ -1,3 +1,4 @@
+import { looksLikeJson, jsonDrafts } from "./jsonEntry";
 import { localDrafts } from "./localDrafts";
 import { useRef, useEffect, useState } from "react";
 import { ArrowRight, Sparkles } from "lucide-react";
@@ -77,10 +78,29 @@ export function QuickEntry({
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [turns, pending, ai]);
   const left = maxBatch - batch.length;
+  const json = looksLikeJson(text);
   async function submit() {
     if (lock.current) return;
     fail("");
     try {
+      if (json) {
+        const rows = jsonDrafts(text, left);
+        if (api) {
+          choose(true);
+          update((old) =>
+            [
+              ...old,
+              {
+                text: "Local JSON import · " + rows.length + " payments",
+                ids: rows.map((p) => p.id),
+              },
+            ].slice(-maxBatch),
+          );
+        }
+        set("");
+        review([...batch, ...rows]);
+        return;
+      }
       if (!ai || !api) {
         const rows =
           text.length <= 600 && text.trim().split(/\r?\n/).length <= 6
@@ -219,7 +239,8 @@ export function QuickEntry({
             {!turns.length && (
               <div className="reply">
                 Add several expenses together or keep sending messages. For more
-                than six, put one complete payment on each line.
+                than six, put one complete payment on each line. You can also
+                paste a JSON array for local review.
               </div>
             )}
             {turns.map((turn, i) => {
@@ -282,7 +303,9 @@ export function QuickEntry({
       </label>
       {ai && (
         <small>
-          Cloudflare AI receives only your new message, in up to four requests.
+          {json
+            ? "JSON is checked on this device and stays out of AI."
+            : "Cloudflare AI receives only your new message, in up to four requests."}
           Leave out account details and PINs. Edit earlier drafts in Review.
           Chat clears on close. Nothing saves until you tap Save.
         </small>
@@ -327,7 +350,13 @@ export function QuickEntry({
         )}
         {left > 0 && (
           <button className="primary" disabled={pending}>
-            {pending ? "Preparing…" : ai ? "Send to AI" : "Review payment"}{" "}
+            {pending
+              ? "Preparing…"
+              : json
+                ? "Review JSON"
+                : ai
+                  ? "Send to AI"
+                  : "Review payment"}{" "}
             <ArrowRight />
           </button>
         )}
