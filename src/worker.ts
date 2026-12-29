@@ -9,7 +9,7 @@ import { now, reminders, validate, type Book } from "./engine.ts";
 interface Env {
   DB: D1Database;
   OWNER_ID: string;
-  CLERK_JWT_KEY: string;
+  CLERK_SECRET_KEY: string;
   APP_ORIGIN: string;
   VAULT_KEY: string;
   VAPID_PUBLIC_KEY: string;
@@ -62,19 +62,19 @@ const app = new Hono<{ Bindings: Env }>();
 app.onError((_, c) => c.text("Request failed", 500));
 app.use("/api/*", async (c, next) => {
   c.header("Cache-Control", "private, no-store");
-  const { APP_ORIGIN, CLERK_JWT_KEY, OWNER_ID } = c.env;
+  const { APP_ORIGIN, CLERK_SECRET_KEY, OWNER_ID } = c.env;
   const token = c.req.header("Authorization")?.match(/^Bearer (.+)$/)?.[1];
   if (
     !token ||
     !APP_ORIGIN ||
-    !CLERK_JWT_KEY ||
+    !CLERK_SECRET_KEY ||
     !OWNER_ID ||
     new URL(c.req.url).origin !== APP_ORIGIN ||
     (c.req.method === "POST" && c.req.header("Origin") !== APP_ORIGIN)
   )
     return c.text("Denied", 403);
   const payload = await verifyToken(token, {
-    jwtKey: CLERK_JWT_KEY.replaceAll("\\n", "\n"),
+    secretKey: CLERK_SECRET_KEY,
     authorizedParties: [APP_ORIGIN],
   }).catch(() => null);
   if (
