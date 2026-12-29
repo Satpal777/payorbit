@@ -159,6 +159,24 @@ test("authorized read/write, encrypted at rest, conflict, wrong user denied", as
     429,
   );
   assert.equal((await assist(input, { AI: undefined })).status, 503);
+  assert.equal((await assist(input, { AI_LIMIT: undefined })).status, 500);
+  assert.equal(
+    (
+      await assist(input, {
+        AI: { run: async () => ({ response: { items: [] } }) },
+      })
+    ).status,
+    422,
+  );
+  const rejected = await assist(input, {
+    AI: {
+      run: async () => {
+        throw Error("synthetic private details");
+      },
+    },
+  });
+  assert.equal(rejected.status, 502);
+  assert.equal(await rejected.text(), "AI request failed");
   assert.equal(calls, 0);
   const draftResponse = await assist(input);
   assert.equal(draftResponse.status, 200);

@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { useEffect, useState } from "react";
 import App from "./App";
+import { DraftRequestError } from "./QuickEntry";
 import { sample } from "./sample";
 import type { Book } from "./engine";
 import "./style.css";
@@ -22,6 +23,7 @@ else {
           [error, fail] = useState(false);
         async function api(path: string, body?: unknown) {
           const token = await getToken();
+          if (!token && path === "drafts") throw new DraftRequestError(401);
           if (!token) throw Error("Sign in again");
           const r = await fetch("/api/" + path, {
             method: body ? "POST" : "GET",
@@ -32,6 +34,7 @@ else {
             body: body ? JSON.stringify(body) : undefined,
             cache: "no-store",
           });
+          if (!r.ok && path === "drafts") throw new DraftRequestError(r.status);
           if (!r.ok)
             throw Error(
               r.status === 409

@@ -88,3 +88,16 @@ test("Workers AI accepts structured and string responses", async () => {
     );
   }
 });
+test("accepts schedule spelling variants and missing method without changing cadence", () => {
+  const [a, b] = drafts({
+    items: [
+      { ...row, rate: "monthly", method: null },
+      { ...row, rate: "every15days", method: undefined },
+    ],
+  });
+  assert.equal(a.rate, "Monthly");
+  assert.equal(b.rate, "Every 15 days");
+  assert.equal(b.method, "");
+  assert.equal(cycles([b], "2028-02-16", "2028-03-05")[0].date, "2028-03-01");
+  assert.throws(() => drafts({ items: [{ ...row, rate: "fortnightly" }] }));
+});
