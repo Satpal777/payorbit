@@ -1,4 +1,4 @@
-import { checkDescription, extract } from "./ai.ts";
+import { checkDescription, extract, DraftFormatError } from "./ai.ts";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { verifyToken } from "@clerk/backend";
@@ -104,10 +104,17 @@ app.post("/api/drafts", bodyLimit({ maxSize: 4096 }), async (c) => {
   try {
     if (!(await c.env.AI_LIMIT.limit({ key: "owner" })).success)
       return c.text("Try again later", 429);
+  } catch {
+    return c.text("Request limiter unavailable", 500);
+  }
+  if (!c.env.AI) return c.text("AI binding unavailable", 503);
+  try {
     const items = await extract(c.env.AI, text);
     return c.json({ items });
-  } catch {
-    return c.text("Could not prepare drafts", 503);
+  } catch (error) {
+    return error instanceof DraftFormatError
+      ? c.text("Invalid model output", 422)
+      : c.text("AI request failed", 502);
   }
 });
 app.get("/api/book", async (c) => {

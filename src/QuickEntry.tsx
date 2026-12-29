@@ -4,6 +4,25 @@ import { checkDescription } from "./ai";
 import { parseLine } from "./entry";
 import type { Payment } from "./engine";
 
+const messages: Record<number, string> = {
+  400: "Check the message length and remove any sensitive details.",
+  401: "Sign in again and retry.",
+  403: "Access denied. Check your owner account and sign in again.",
+  413: "Shorten your message and try again.",
+  422: "AI returned incomplete or invalid drafts. Try one payment with its amount and start date.",
+  429: "Too many requests. Wait one minute before retrying.",
+  500: "The AI request limiter failed. Check the AI_LIMIT binding in Cloudflare.",
+  502: "Cloudflare AI could not complete the request. Check Workers AI usage and availability.",
+  503: "AI is unavailable. Check the AI binding on the deployed Worker.",
+};
+export class DraftRequestError extends Error {
+  constructor(status: number) {
+    super(
+      (messages[status] ?? "The draft request failed.") + " (" + status + ")",
+    );
+  }
+}
+
 export function QuickEntry({
   api,
   open,
@@ -33,9 +52,11 @@ export function QuickEntry({
           try {
             const data = await api("drafts", { text: clean, consent: true });
             review(data.items);
-          } catch {
+          } catch (error) {
             fail(
-              "No drafts created. Check the amounts and dates, try again later, or use local entry for one payment.",
+              error instanceof DraftRequestError
+                ? error.message
+                : "Could not reach AI assist. Check your connection or try local entry.",
             );
           } finally {
             wait(false);
