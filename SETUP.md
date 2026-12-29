@@ -1,24 +1,14 @@
 # Production checklist
 
-The public repository does not require live keys for checks. Keep production deployment manual.
+GitHub Actions checks the build and tests. It never deploys. A separate policy can merge eligible Dependabot updates into main. No production credentials belong in GitHub.
 
 1. In GitHub, enable Actions and private vulnerability reporting. Keep default workflow permissions read-only. Protect main, enable secret scanning and push protection, and require the checks after their first successful run. Use the CodeQL workflow here instead of running a second default CodeQL setup. Do not expose production settings to forks.
 2. Choose your HTTPS hostname. In Clerk configure production Google sign-in with your own Google OAuth credentials. Enable two-step verification on the Google account. Set the exact allowed origin. Register your own user, then copy the Clerk user ID and session JWT public key in PEM format. If you need to sign in first, the Worker denies private data access until the owner ID is set.
 3. On a trusted computer with Node 24 run `node generate-keys.mjs` once. It creates a local file named .payorbit-keys in your home directory, outside the checkout. Back up the values privately. Never paste them into issues, commits or chat.
-4. In Cloudflare create a D1 database named payorbit and queue named payorbit-push. Copy the database ID and account ID. Create a scoped account API token for Workers Scripts edit, D1 edit and Queues edit. Limit it to the intended account. Provision the custom domain separately in the dashboard.
-5. In GitHub Settings → Environments, create production. Restrict deployments to main. Add the following environment values.
-
-| Type | Name | Value |
-|---|---|---|
-| Secret | CLOUDFLARE_API_TOKEN | Scoped deployment token |
-| Variable | CLOUDFLARE_ACCOUNT_ID | Cloudflare account ID |
-| Variable | D1_DATABASE_ID | UUID for payorbit |
-| Variable | APP_ORIGIN | HTTPS origin without a trailing slash |
-| Variable | VITE_CLERK_PUBLISHABLE_KEY | Production publishable key |
-| Variable | VITE_VAPID_PUBLIC_KEY | VAPID_PUBLIC_KEY from the local file |
-
-6. After checks pass, run Actions → Deploy PayOrbit → Run workflow on main as the repository owner. This applies migrations and creates the Worker. Production settings are applied only inside the temporary runner. Do not run a second automatic deployment through Workers Builds.
-7. Attach the custom domain under Workers & Pages → payorbit → Settings → Domains & Routes. Disable unnecessary preview and workers.dev endpoints. In Settings → Variables and Secrets add these Worker secrets. Keep runtime values separate from the GitHub token.
+4. For a manual release, use a clean local checkout of a reviewed main commit with Node 24. Run `npm ci --ignore-scripts` and `npx wrangler login` on your own computer. Authorize Wrangler via browser OAuth. No Cloudflare API token or deployment environment is needed in GitHub.
+5. In Cloudflare create a D1 database named payorbit and queue named payorbit-push. In the local shell set D1_DATABASE_ID, APP_ORIGIN (exact HTTPS origin without trailing slash), VITE_CLERK_PUBLISHABLE_KEY (production) and VITE_VAPID_PUBLIC_KEY. The two VITE values are public. Keep private keys out of the build.
+6. Run `npm test`, `node configure.mjs`, `npm run build` and `npx wrangler deploy --dry-run`. The configuration step writes local values to wrangler.jsonc. Do not commit that change. To publish, review the migration, run `npx wrangler d1 migrations apply payorbit --remote` then `npx wrangler deploy`. Undo only the generated configuration edits in your clean checkout after use.
+7. Attach the custom domain under Workers & Pages → payorbit → Settings → Domains & Routes. Disable unnecessary preview and workers.dev endpoints. In Settings → Variables and Secrets add these Worker secrets.
 
 | Worker secret | Value |
 |---|---|
