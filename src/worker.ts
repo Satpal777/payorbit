@@ -1,3 +1,4 @@
+import { checkDescription, extract } from "./ai.ts";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { verifyToken } from "@clerk/backend";
@@ -7,6 +8,8 @@ import {
 } from "@block65/webcrypto-web-push";
 import { now, reminders, validate, type Book } from "./engine.ts";
 interface Env {
+  AI: Ai;
+  AI_LIMIT: RateLimit;
   DB: D1Database;
   OWNER_ID: string;
   CLERK_SECRET_KEY: string;
@@ -87,6 +90,26 @@ app.use("/api/*", async (c, next) => {
   await next();
 });
 app.use("/api/*", bodyLimit({ maxSize: 400000 }));
+app.post("/api/drafts", bodyLimit({ maxSize: 4096 }), async (c) => {
+  if (!c.req.header("Content-Type")?.startsWith("application/json"))
+    return c.text("Invalid request", 415);
+  let text: string;
+  try {
+    const body = await c.req.json<{ consent?: boolean; text?: unknown }>();
+    if (body?.consent !== true) return c.text("Consent required", 400);
+    text = checkDescription(body.text);
+  } catch {
+    return c.text("Check the description", 400);
+  }
+  try {
+    if (!(await c.env.AI_LIMIT.limit({ key: "owner" })).success)
+      return c.text("Try again later", 429);
+    const items = await extract(c.env.AI, text);
+    return c.json({ items });
+  } catch {
+    return c.text("Could not prepare drafts", 503);
+  }
+});
 app.get("/api/book", async (c) => {
   const r = await read<Book>(c.env, "book");
   return c.json({

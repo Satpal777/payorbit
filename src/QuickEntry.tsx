@@ -1,0 +1,108 @@
+import { useState } from "react";
+import { ArrowRight, Sparkles } from "lucide-react";
+import { checkDescription } from "./ai";
+import { parseLine } from "./entry";
+import type { Payment } from "./engine";
+
+export function QuickEntry({
+  api,
+  open,
+  review,
+}: {
+  api?: (path: string, body: unknown) => Promise<{ items: Payment[] }>;
+  open: (p: Payment) => void;
+  review: (batch: Payment[]) => void;
+}) {
+  const [text, set] = useState(""),
+    [ai, choose] = useState(false),
+    [pending, wait] = useState(false),
+    [error, fail] = useState("");
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (pending) return;
+        fail("");
+        try {
+          if (!ai || !api) {
+            open(parseLine(text));
+            return;
+          }
+          const clean = checkDescription(text);
+          wait(true);
+          try {
+            const data = await api("drafts", { text: clean, consent: true });
+            review(data.items);
+          } catch {
+            fail(
+              "No drafts created. Check the amounts and dates, try again later, or use local entry for one payment.",
+            );
+          } finally {
+            wait(false);
+          }
+        } catch (e) {
+          fail((e as Error).message);
+        }
+      }}
+    >
+      {api && (
+        <div className="entrySwitch">
+          {["Local", "AI assist"].map((label, i) => (
+            <button
+              type="button"
+              key={label}
+              disabled={pending}
+              aria-pressed={ai === !!i}
+              onClick={() => {
+                choose(!!i);
+                fail("");
+              }}
+            >
+              {i === 1 && <Sparkles />}
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      <label>
+        {ai
+          ? "Describe up to six payments"
+          : "Enter one payment, then review before saving."}
+        <textarea
+          required
+          autoFocus
+          rows={4}
+          disabled={pending}
+          maxLength={600}
+          placeholder={
+            ai
+              ? "Petrol ₹500 today, Swiggy ₹350 yesterday and Netflix ₹649 monthly on the 15th autopay"
+              : "Netflix 649 monthly on the 15th autopay via HDFC"
+          }
+          value={text}
+          onChange={(e) => set(e.target.value)}
+        />
+      </label>
+      {ai && (
+        <small>
+          Only this message and today’s date go to Cloudflare Workers AI. Leave
+          out account numbers, PINs and passwords. Review each draft before
+          saving.
+        </small>
+      )}
+      {error && (
+        <div role="alert" className="red">
+          {error}
+        </div>
+      )}
+      <button disabled={pending} className="primary wide">
+        {pending
+          ? "Preparing drafts…"
+          : ai
+            ? "Send to AI for review"
+            : "Review payment"}{" "}
+        <ArrowRight />
+      </button>
+    </form>
+  );
+}

@@ -104,4 +104,65 @@ test("authorized read/write, encrypted at rest, conflict, wrong user denied", as
     (await worker.fetch(req(jwt), { ...env, OWNER_ID: "other" })).status,
     403,
   );
+  const input = { text: "Fuel 100", consent: true };
+  let calls = 0;
+  const assist = (body, override = {}) =>
+    worker.fetch(
+      new Request(origin + "/api/drafts", {
+        method: "POST",
+        headers: {
+          origin,
+          authorization: "Bearer " + jwt,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      }),
+      {
+        ...env,
+        DB: undefined,
+        AI_LIMIT: { limit: async () => ({ success: true }) },
+        AI: {
+          run: async (model, options) => {
+            calls++;
+            assert.equal(options.messages[1].content, input.text);
+            assert(!JSON.stringify(options).includes("SyntheticRecord"));
+            return {
+              response: {
+                items: [
+                  {
+                    name: "Fuel",
+                    amount: 100,
+                    date: "2027-01-01",
+                    currency: "INR",
+                    rate: "One-time",
+                    method: "",
+                    category: "Travel",
+                    auto: false,
+                  },
+                ],
+              },
+            };
+          },
+        },
+        ...override,
+      },
+    );
+  assert.equal((await assist(input, { OWNER_ID: "other" })).status, 403);
+  assert.equal((await assist({ ...input, consent: false })).status, 400);
+  assert.equal((await assist({ ...input, text: "CVV 555" })).status, 400);
+  assert.equal(
+    (
+      await assist(input, {
+        AI_LIMIT: { limit: async () => ({ success: false }) },
+      })
+    ).status,
+    429,
+  );
+  assert.equal((await assist(input, { AI: undefined })).status, 503);
+  assert.equal(calls, 0);
+  const draftResponse = await assist(input);
+  assert.equal(draftResponse.status, 200);
+  assert.match(draftResponse.headers.get("Cache-Control"), /no-store/);
+  assert.equal((await draftResponse.json()).items[0].amount, 10000);
+  assert.equal(calls, 1);
 });

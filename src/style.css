@@ -833,3 +833,32 @@ aside,
     padding: 5px;
   }
 }
+.entrySwitch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 4px;
+  border-radius: 12px;
+  background: #f1f2f8;
+}
+.entrySwitch [aria-pressed="true"] {
+  color: var(--accent);
+  background: white;
+  box-shadow: 0 1px 4px #191d3614;
+}
+.draftRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 36px;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 10px;
+}
+.draftRow .row {
+  padding-inline: 2px;
+}
+.draftRow .row b {
+  overflow-wrap: anywhere;
+}
+.draftRow small,
+.dialog form small {
+  line-height: 1.5;
+}
