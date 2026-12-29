@@ -44,7 +44,7 @@ import {
   type Payment,
 } from "./engine";
 import { Logo } from "./logo";
-import { parseLine } from "./entry";
+import { QuickEntry } from "./QuickEntry";
 import { files, readCSV } from "./files";
 const fmt = (
   d: string,
@@ -87,11 +87,19 @@ export default function App({
     [filters, toggle] = state(false);
   const [draft, edit] = state(blank()),
     [selected, pick] = state<Cycle>(),
-    [quick, type] = state(""),
+    [batch, stage] = state<Payment[]>([]),
     [move, to] = state(""),
     [undo, restore] = state<Cycle>(),
     [error, warn] = state(""),
     [notice, say] = state("");
+  const session = useRef(0);
+  useEffect(() => {
+    if (modal !== "quick") session.current++;
+    if (!modal) stage([]);
+  }, [modal]);
+  const requestId = session.current;
+  const repeated = (p: Payment) =>
+    [...items, ...batch].some((other) => duplicate(p, other));
   useEffect(() => {
     const id = setInterval(() => tick(now()), 30000);
     return () => clearInterval(id);
@@ -154,7 +162,6 @@ export default function App({
     }
     edit({ ...p });
     pick(c);
-    type("");
     warn("");
     pop("edit");
   }
@@ -352,7 +359,6 @@ export default function App({
               disabled={hidden}
               className="outline"
               onClick={() => {
-                type("");
                 warn("");
                 pop("quick");
               }}
@@ -930,46 +936,113 @@ export default function App({
         >
           <div role="dialog" aria-modal className="dialog">
             <h2>
-              {modal === "edit"
-                ? existing
-                  ? "Edit payment"
-                  : "Add payment"
-                : modal === "day"
-                  ? fmt(date)
-                  : modal === "quick"
-                    ? "Quick entry"
-                    : modal === "move"
-                      ? "Reschedule to " + fmt(move)
-                      : modal === "upcoming"
-                        ? "Upcoming · next 12 months"
-                        : "Balance checks"}
+              {modal === "review"
+                ? "Review drafts"
+                : modal === "adjust"
+                  ? "Edit draft"
+                  : modal === "edit"
+                    ? existing
+                      ? "Edit payment"
+                      : "Add payment"
+                    : modal === "day"
+                      ? fmt(date)
+                      : modal === "quick"
+                        ? "Quick entry"
+                        : modal === "move"
+                          ? "Reschedule to " + fmt(move)
+                          : modal === "upcoming"
+                            ? "Upcoming · next 12 months"
+                            : "Balance checks"}
               <button title="Close" onClick={() => pop("")}>
                 <X />
               </button>
             </h2>
             {modal === "quick" && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  try {
-                    open(parseLine(quick));
-                  } catch (e) {
-                    warn((e as Error).message);
-                  }
+              <QuickEntry
+                api={api}
+                open={open}
+                review={(rows) => {
+                  if (session.current !== requestId) return;
+                  stage(rows);
+                  pop("review");
                 }}
-              >
-                <p>Enter one payment, then review before saving.</p>
-                <textarea
-                  required
-                  autoFocus
-                  placeholder="Netflix 649 monthly on the 15th autopay via HDFC"
-                  value={quick}
-                  onChange={(e) => type(e.target.value)}
-                />
-                <button className="primary wide">
-                  Review payment <ArrowRight />
+              />
+            )}
+            {modal === "review" && (
+              <>
+                <small>
+                  Check each amount and date. Tap a payment to edit it. Nothing
+                  has been saved yet.
+                </small>
+                {batch.map((p) => (
+                  <div key={p.id} className="draftRow">
+                    <button
+                      disabled={busy}
+                      className="row"
+                      onClick={() => {
+                        edit(p);
+                        pick(undefined);
+                        warn("");
+                        pop("adjust");
+                      }}
+                    >
+                      <Logo {...p} />
+                      <span>
+                        <b>{p.name}</b>
+                        <small>
+                          {p.date} ·{" "}
+                          {once(p)
+                            ? "One-time · Paid"
+                            : p.rate + (p.auto ? " · Autopay" : " · Manual")}
+                        </small>
+                        <small>
+                          {[p.category, p.method].filter(Boolean).join(" · ")}
+                        </small>
+                        {repeated(p) && (
+                          <small className="red">Possible duplicate</small>
+                        )}
+                      </span>
+                      <b>{money(p.amount, p.currency)}</b>
+                    </button>
+                    <button
+                      disabled={busy}
+                      title={"Remove " + p.name}
+                      onClick={() => {
+                        stage(batch.filter((b) => b !== p));
+                        if (batch.length === 1) pop("quick");
+                      }}
+                    >
+                      <X />
+                    </button>
+                  </div>
+                ))}
+                <button
+                  className="primary wide"
+                  disabled={busy}
+                  onClick={() => {
+                    if (
+                      batch.some(repeated) &&
+                      !confirm("Possible duplicates. Save all drafts anyway?")
+                    )
+                      return;
+                    save({ ...book, items: [...items, ...batch] });
+                  }}
+                >
+                  Save {batch.length}{" "}
+                  {batch.length === 1 ? "payment" : "payments"}
                 </button>
-              </form>
+                <button
+                  className="wide"
+                  disabled={busy}
+                  onClick={() => {
+                    stage([]);
+                    warn("");
+                    pop("quick");
+                  }}
+                >
+                  Discard drafts
+                </button>
+              </>
             )}
             {modal === "upcoming" && future.map((c) => row(c, true))}
             {modal === "reminders" && (
@@ -1039,10 +1112,30 @@ export default function App({
                 </button>
               </>
             )}
-            {modal === "edit" && (
+            {(modal === "edit" || modal === "adjust") && (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
+                  if (modal === "adjust") {
+                    const p = {
+                      ...draft,
+                      auto: !once(draft) && draft.auto,
+                      date:
+                        draft.rate === "Month-end"
+                          ? month(draft.date, 0, true)
+                          : draft.date,
+                    };
+                    try {
+                      validate({ items: [p], budget });
+                    } catch (e) {
+                      warn((e as Error).message);
+                      return;
+                    }
+                    stage(batch.map((b) => (b.id === p.id ? p : b)));
+                    warn("");
+                    pop("review");
+                    return;
+                  }
                   upsert(draft, true);
                 }}
               >
@@ -1189,7 +1282,11 @@ export default function App({
                   Remind me — needs looking
                 </label>
                 <button className="primary wide" disabled={busy}>
-                  Save {existing && !once(draft) ? "entire series" : "payment"}
+                  {modal === "adjust"
+                    ? "Update draft"
+                    : existing && !once(draft)
+                      ? "Save entire series"
+                      : "Save payment"}
                 </button>
                 {existing && (
                   <div className="flex">
