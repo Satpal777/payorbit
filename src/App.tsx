@@ -1,3 +1,4 @@
+import { maxBatch } from "./batch";
 import { useState as state, useEffect, useRef, type ReactNode } from "react";
 import {
   CalendarDays,
@@ -92,12 +93,21 @@ export default function App({
     [undo, restore] = state<Cycle>(),
     [error, warn] = state(""),
     [notice, say] = state("");
-  const session = useRef(0);
   useEffect(() => {
-    if (modal !== "quick") session.current++;
     if (!modal) stage([]);
   }, [modal]);
-  const requestId = session.current;
+  function dismiss() {
+    if (busy) return;
+    if (modal === "adjust") {
+      warn("");
+      pop("review");
+      return;
+    }
+    if (batch.length && !confirm("Discard all unsaved drafts and chat?"))
+      return;
+    warn("");
+    pop("");
+  }
   const repeated = (p: Payment) =>
     [...items, ...batch].some((other) => duplicate(p, other));
   useEffect(() => {
@@ -106,11 +116,11 @@ export default function App({
   }, []);
   useEffect(() => {
     const escape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") pop("");
+      if (e.key === "Escape") dismiss();
     };
     document.addEventListener("keydown", escape);
     return () => document.removeEventListener("keydown", escape);
-  }, []);
+  }, [modal, busy, batch.length]);
   useEffect(() => {
     const id = setTimeout(() => say(""), 3800);
     return () => clearTimeout(id);
@@ -931,7 +941,7 @@ export default function App({
         <div
           className="overlay"
           onMouseDown={(e) => {
-            if (e.target === e.currentTarget) pop("");
+            if (e.target === e.currentTarget) dismiss();
           }}
         >
           <div role="dialog" aria-modal className="dialog">
@@ -953,20 +963,26 @@ export default function App({
                           : modal === "upcoming"
                             ? "Upcoming · next 12 months"
                             : "Balance checks"}
-              <button title="Close" onClick={() => pop("")}>
+              <button title="Close" onClick={dismiss}>
                 <X />
               </button>
             </h2>
-            {modal === "quick" && (
-              <QuickEntry
-                api={api}
-                open={open}
-                review={(rows) => {
-                  if (session.current !== requestId) return;
-                  stage(rows);
-                  pop("review");
-                }}
-              />
+            {["quick", "review", "adjust"].includes(modal) && (
+              <div hidden={modal !== "quick"}>
+                <QuickEntry
+                  api={api}
+                  open={open}
+                  batch={batch}
+                  duplicate={repeated}
+                  append={(rows) => stage((prev) => prev.concat(rows))}
+                  clear={() => stage([])}
+                  review={(rows) => {
+                    stage(rows);
+                    warn("");
+                    pop("review");
+                  }}
+                />
+              </div>
             )}
             {modal === "review" && (
               <>
@@ -974,6 +990,18 @@ export default function App({
                   Check each amount and date. Tap a payment to edit it. Nothing
                   has been saved yet.
                 </small>
+                {api && batch.length < maxBatch && (
+                  <button
+                    className="outline wide"
+                    disabled={busy}
+                    onClick={() => {
+                      warn("");
+                      pop("quick");
+                    }}
+                  >
+                    Add more
+                  </button>
+                )}
                 {batch.map((p) => (
                   <div key={p.id} className="draftRow">
                     <button
@@ -1031,15 +1059,7 @@ export default function App({
                   Save {batch.length}{" "}
                   {batch.length === 1 ? "payment" : "payments"}
                 </button>
-                <button
-                  className="wide"
-                  disabled={busy}
-                  onClick={() => {
-                    stage([]);
-                    warn("");
-                    pop("quick");
-                  }}
-                >
+                <button className="wide" disabled={busy} onClick={dismiss}>
                   Discard drafts
                 </button>
               </>
