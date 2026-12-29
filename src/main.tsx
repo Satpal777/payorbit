@@ -4,6 +4,15 @@ import App from "./App";
 import { sample } from "./sample";
 import type { Book } from "./engine";
 import "./style.css";
+function Gate({ message }: { message: string }) {
+  return (
+    <div className="gate">
+      <img src="/192.png" alt="" />
+      <b>PayOrbit</b>
+      <p role="status">{message}</p>
+    </div>
+  );
+}
 const root = createRoot(document.getElementById("root")!);
 const demo = import.meta.env.MODE === "demo" || import.meta.env.DEV;
 if (demo) root.render(<App initial={sample()} />);
@@ -47,21 +56,40 @@ else {
               .then((d: any) => set({ ...d, owner: userId }))
               .catch(() => fail(true));
         }, [userId]);
-        if (!isLoaded) return null;
+        if (!isLoaded) return <Gate message="Loading sign-in…" />;
         if (!isSignedIn)
           return (
-            <center>
-              <SignIn />
-            </center>
+            <div className="signin">
+              <strong>
+                <img src="/192.png" alt="" />
+                PayOrbit
+              </strong>
+              <SignIn
+                appearance={{
+                  variables: {
+                    colorPrimary: "#5944df",
+                    borderRadius: "0.7rem",
+                    fontFamily: "Inter, system-ui, sans-serif",
+                  },
+                }}
+              />
+            </div>
           );
+        if ((!data || data.owner !== userId) && !error)
+          return <Gate message="Opening your calendar…" />;
         if (!data || data.owner !== userId)
           return (
-            <center>
-              {error
-                ? "Locked. Check owner access and reload."
-                : "Opening PayOrbit…"}{" "}
-              <UserButton />
-            </center>
+            <div className="gate">
+              <img src="/192.png" alt="" />
+              <b>PayOrbit is locked</b>
+              <p>Check your account and connection, then try again.</p>
+              <div className="flex">
+                <button className="outline" onClick={() => location.reload()}>
+                  Try again
+                </button>
+                <UserButton />
+              </div>
+            </div>
           );
         return (
           <App
