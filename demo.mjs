@@ -30,4 +30,7 @@ html = html.replace(
     read(f).replaceAll("</script", "<\\/script") +
     "</script>",
 );
-fs.writeFileSync("PayOrbit-Demo.html", html);
+fs.writeFileSync(
+  "PayOrbit-Demo.html",
+  html.replaceAll("/192.png", "data:image/png;base64," + base("192.png")),
+);

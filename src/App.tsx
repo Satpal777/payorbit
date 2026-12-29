@@ -6,23 +6,22 @@ import {
   Settings2,
   ChevronLeft,
   ChevronRight,
-  ChevronDown,
   Plus,
   Search,
   Eye,
   EyeOff,
   SlidersHorizontal,
   X,
-  RefreshCw,
-  Clock3,
   Wallet,
-  Target,
   Sparkles,
   ArrowUpRight,
   BellRing,
   Check,
   ArrowRight,
-  Orbit,
+  Flag,
+  Download,
+  Upload,
+  CalendarClock,
 } from "lucide-react";
 import {
   cycles,
@@ -43,6 +42,7 @@ import {
   type Cycle,
   type Payment,
 } from "./engine";
+import { Overview } from "./Overview";
 import { Logo } from "./logo";
 import { QuickEntry } from "./QuickEntry";
 import { files, readCSV } from "./files";
@@ -106,7 +106,8 @@ export default function App({
   }, []);
   useEffect(() => {
     const escape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") pop("");
+      if (e.key === "Escape")
+        pop((current) => (current === "adjust" ? "review" : ""));
     };
     document.addEventListener("keydown", escape);
     return () => document.removeEventListener("keydown", escape);
@@ -131,7 +132,17 @@ export default function App({
     year = date.slice(0, 4) + "-01-01";
   const week = day(date, -((new Date(stamp(date)).getUTCDay() + 6) % 7));
   const grid = day(start, -((new Date(stamp(start)).getUTCDay() + 6) % 7));
+  const [compact, setCompact] = state(
+    () => window.matchMedia("(max-width:590px)").matches,
+  );
+  useEffect(() => {
+    const media = window.matchMedia("(max-width:590px)");
+    const sync = () => setCompact(media.matches);
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
   const weekView = view === "Week",
+    perDay = weekView ? 20 : compact ? 1 : 2,
     base = weekView ? week : grid,
     count = weekView ? 7 : Math.ceil(diff(end, grid) / 7) * 7;
   const match = (p: Payment) =>
@@ -152,8 +163,7 @@ export default function App({
     (c) => c.open,
   );
   const alerts = reminders(items, today);
-  const spend = total(current),
-    progress = Math.round((100 * spend) / budget);
+  const spend = total(current);
   const existing = items.some((p) => p.id === draft.id);
   function open(p: Payment, c?: Cycle) {
     if (hidden) {
@@ -234,7 +244,73 @@ export default function App({
         : month(date, view === "Year" && tab === 0 ? n * 12 : n),
     );
   }
-  const header = fmt(date, { month: "long", year: "numeric" });
+  const flagged = items.filter((p) => p.flag && p.state === "Active");
+  const upcoming =
+    query || cat || kind || status
+      ? visible(today, day(today, 367)).filter((c) => c.open)
+      : future;
+  const activeFilters = [query, kind, cat, status, currency !== "INR"].filter(
+    Boolean,
+  ).length;
+  const searchBox = useRef<HTMLInputElement>(null);
+  const dialog = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (dialog.current) dialog.current.scrollTop = 0;
+  }, [modal]);
+  const inDialog = !!modal;
+  useEffect(() => {
+    if (!inDialog) return;
+    const prior = document.activeElement;
+    const el = dialog.current;
+    if (el && !el.contains(prior)) el.focus();
+    const original = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = original;
+      if (prior instanceof HTMLElement) prior.focus({ preventScroll: true });
+    };
+  }, [inDialog]);
+  function openFilters() {
+    toggle(true);
+    requestAnimationFrame(() => searchBox.current?.focus());
+  }
+  function reset() {
+    q("");
+    how("");
+    filter("");
+    which("");
+    unit("INR");
+  }
+  const monthControls = (
+    <div className="monthControls">
+      <h1 aria-live="polite">
+        {!tab && view === "Year" ? (
+          date.slice(0, 4)
+        ) : (
+          <>
+            {fmt(date, { month: "long" })} <span>{date.slice(0, 4)}</span>
+          </>
+        )}
+      </h1>
+      <div className="arrows">
+        <button aria-label="Previous" onClick={() => step(-1)}>
+          <ChevronLeft />
+        </button>
+        <button aria-label="Next" onClick={() => step(1)}>
+          <ChevronRight />
+        </button>
+      </div>
+      <button
+        className={"outline today " + (date !== today ? "away" : "")}
+        onClick={() => {
+          go(today);
+          if (!tab && view === "Year") mode("Month");
+        }}
+      >
+        Today
+      </button>
+    </div>
+  );
   function row(c: Cycle, up = false) {
     const left = diff(c.date, today);
     return (
@@ -251,7 +327,13 @@ export default function App({
           <b>{money(c.p.amount, c.p.currency)}</b>
           <small
             className={
-              c.status === "Overdue" ? "red" : up && left < 4 ? "purple" : ""
+              up
+                ? "due " + (left < 2 ? "soon" : "")
+                : c.status === "Overdue"
+                  ? "red"
+                  : c.status === "Paid" || c.status === "Auto-paid"
+                    ? "paid"
+                    : ""
             }
           >
             {up
@@ -270,6 +352,11 @@ export default function App({
   }
   const empty = <p className="muted">No matching payments</p>;
   const currentYear = visible(year, month(year, 12));
+  const recurringByMonth = Array<number>(12).fill(0);
+  for (const { date: due, p } of currentYear) {
+    if (!once(p) && p.currency === currency)
+      recurringByMonth[Number(due.slice(5, 7)) - 1] += p.amount;
+  }
   const prev = total(visible(month(start, -1), start));
   function bars(key: "category" | "method") {
     const groups = new Map<string, number>();
@@ -285,7 +372,7 @@ export default function App({
         <div key={k} className="bar">
           <b>{k}</b>
           <span>{money(n)}</span>
-          <progress max={spend || 1} value={n} />
+          {!hidden && <progress aria-label={k} max={spend || 1} value={n} />}
         </div>
       ));
   }
@@ -295,7 +382,11 @@ export default function App({
       <button
         key={name}
         className={tab === i ? "active" : ""}
-        onClick={() => show(i)}
+        aria-current={tab === i ? "page" : undefined}
+        onClick={() => {
+          show(i);
+          window.scrollTo(0, 0);
+        }}
       >
         <Icon />
         {name}
@@ -304,17 +395,18 @@ export default function App({
   });
   return (
     <>
-      <header>
+      <header inert={!!modal}>
         <div className="wrap head">
           <strong>
-            <Orbit />
+            <img alt="" src="/192.png" />
             PayOrbit
           </strong>
-          <nav>
+          <nav aria-label="Main">
             {nav.slice(0, 2)}
             <button
               className="mobile primary"
               aria-label="Add"
+              disabled={hidden}
               onClick={() => add()}
             >
               <Plus />
@@ -324,10 +416,14 @@ export default function App({
           <div className="flex">
             {!api && (
               <small className="badge" title="Sample data resets on reload">
-                Demo · resets
+                Demo
               </small>
             )}
-            <button title="Privacy mode" onClick={() => hide(!hidden)}>
+            <button
+              title="Privacy mode"
+              aria-pressed={hidden}
+              onClick={() => hide(!hidden)}
+            >
               {hidden ? <EyeOff /> : <Eye />}
             </button>
             <button
@@ -341,139 +437,124 @@ export default function App({
           </div>
         </div>
       </header>
-      <main className="wrap">
+      <main className="wrap" inert={!!modal}>
         <div className="heading">
-          <div>
-            <h1>{tab ? tabs[tab] : "Payment calendar"}</h1>
-            <small>
-              {fmt(today, {
-                weekday: "long",
-                day: "numeric",
-                month: "long",
-                year: "numeric",
-              })}
-            </small>
-          </div>
+          {tab ? <h1>{tabs[tab]}</h1> : monthControls}
           <div className="flex">
             <button
               disabled={hidden}
-              className="outline"
+              className="outline quickButton"
+              aria-label="Quick entry"
               onClick={() => {
                 warn("");
                 pop("quick");
               }}
             >
               <Sparkles />
-              Quick entry
+              <span>Quick entry</span>
             </button>
-            <button className="primary desktop" onClick={() => add()}>
+            <button
+              disabled={hidden}
+              className="primary desktop"
+              onClick={() => add()}
+            >
               <Plus /> Add payment
             </button>
           </div>
         </div>
-        {!modal && error && <p className="red">{error}</p>}
+        {!modal && error && (
+          <p role="alert" className="red">
+            {error}
+          </p>
+        )}
         {tab !== 3 && (
           <>
-            <div className="cards">
-              {[
-                [
-                  "Monthly total",
-                  money(spend),
-                  current.filter((c) => c.p.currency === currency).length +
-                    " payments · " +
-                    fmt(start, { month: "long" }),
-                  Wallet,
-                ],
-                [
-                  "Upcoming",
-                  money(total(future.filter((c) => c.date < day(today, 7)))),
-                  "Next 7 days",
-                  Clock3,
-                ],
-                [
-                  "Autopay",
-                  money(total(current.filter((c) => c.p.auto))),
-                  current.filter((c) => c.p.auto && c.p.currency === currency)
-                    .length + " scheduled cycles",
-                  RefreshCw,
-                ],
-                [
-                  currency === "INR" ? "Monthly budget" : "Annual recurring",
-                  currency === "INR"
-                    ? hidden
-                      ? "•••"
-                      : progress + "%"
-                    : money(total(currentYear.filter((c) => !once(c.p)))),
-                  currency === "INR" ? "of " + money(budget) : currency,
-                  Target,
-                ],
-              ].map(([title, value, sub, Icon], i) => {
-                const I = Icon as typeof Target;
-                return (
-                  <article key={i}>
-                    <div className="flex">
-                      <i>
-                        <I />
-                      </i>
-                      {String(title)}
-                    </div>
-                    <strong>{String(value)}</strong>
-                    <small>{String(sub)}</small>
-                    {i === 3 && currency === "INR" && !hidden && (
-                      <progress max="100" value={progress} />
-                    )}
-                  </article>
-                );
-              })}
-            </div>
+            {tab !== 0 && <div className="subMonth">{monthControls}</div>}
+            <Overview
+              current={current}
+              future={upcoming}
+              currentYear={currentYear}
+              currency={currency}
+              today={today}
+              hidden={hidden}
+              budget={budget}
+              money={money}
+            />
+            {alerts.length > 0 && (
+              <button className="phoneCheck" onClick={() => pop("reminders")}>
+                <Wallet /> {alerts.length} balance{" "}
+                {alerts.length === 1 ? "check" : "checks"} due <ChevronRight />
+              </button>
+            )}
             <div className="layout">
               <section className="panel cal">
-                <div className="tools">
-                  <div className="flex">
-                    <button aria-label="Previous" onClick={() => step(-1)}>
-                      <ChevronLeft />
-                    </button>
-                    <h2>
-                      {view === "Year" && !tab ? date.slice(0, 4) : header}
-                    </h2>
-                    <button aria-label="Next" onClick={() => step(1)}>
-                      <ChevronRight />
-                    </button>
-                    <button className="outline today" onClick={() => go(today)}>
-                      Today
+                {items.length === 0 && (
+                  <div className="welcome">
+                    <CalendarDays />
+                    <span>
+                      <b>Start your calendar</b>
+                      <small>Choose a date or add your first payment.</small>
+                    </span>
+                    <button className="primary" onClick={() => add()}>
+                      <Plus />
+                      Add
                     </button>
                   </div>
+                )}
+                <div className="tools">
+                  {!tab ? (
+                    <div
+                      className="switcher"
+                      role="group"
+                      aria-label="Calendar view"
+                    >
+                      {views.map((v) => (
+                        <button
+                          key={v}
+                          aria-pressed={view === v}
+                          onClick={() => mode(v)}
+                        >
+                          {v}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <h2>
+                      {tab === 1 ? "Your payments" : "Spending · " + currency}
+                    </h2>
+                  )}
                   <div className="flex">
                     <button
-                      title="Search and filters"
+                      className="outline searchButton"
+                      aria-label="Search payments"
+                      title="Search payments"
+                      onClick={openFilters}
+                    >
+                      <Search />
+                    </button>
+                    <button
                       className={
-                        filters || query || kind || cat || status
-                          ? "active"
-                          : ""
+                        "outline filterButton " +
+                        (filters || activeFilters ? "active" : "")
                       }
+                      aria-expanded={filters}
+                      aria-label="Search and filters"
+                      title="Search and filters"
                       onClick={() => toggle(!filters)}
                     >
                       <SlidersHorizontal />
+                      <span>Filters</span>
+                      {activeFilters > 0 && <b>{activeFilters}</b>}
                     </button>
-                    {!tab && (
-                      <label className="select">
-                        <select
-                          value={view}
-                          onChange={(e) => mode(e.target.value)}
-                        >
-                          {views.map((v) => (
-                            <option key={v}>{v}</option>
-                          ))}
-                        </select>
-                        <ChevronDown />
-                      </label>
-                    )}
                   </div>
                 </div>
-                {(filters || tab === 1) && (
+                {filters && (
                   <div className="filters">
                     <input
-                      placeholder="Search payments"
+                      ref={searchBox}
+                      type="search"
+                      aria-label="Find by name or payment method"
+                      placeholder="Name or method"
                       value={query}
                       onChange={(e) => q(e.target.value)}
                     />
@@ -514,35 +595,35 @@ export default function App({
                         ))}
                       </select>
                     ))}
-                    <button
-                      onClick={() => {
-                        q("");
-                        how("");
-                        filter("");
-                        which("");
-                        unit("INR");
-                      }}
-                    >
-                      Clear
-                    </button>
+                    <button onClick={reset}>Clear</button>
                   </div>
+                )}
+                {!tab && weekView && (
+                  <h3 className="weekTitle">
+                    {fmt(week)} – {fmt(day(week, 6))}
+                  </h3>
                 )}
                 {tab === 2 ? (
                   <div className="pad insights">
-                    <h2>Spending · {currency}</h2>
-                    <p>{money(spend - prev)} vs last month</p>
-                    <h3>Monthly trend & forecast</h3>
+                    <h2>{money(spend)}</h2>
+                    <p>
+                      {!hidden && spend > prev ? "+" : ""}
+                      {money(spend - prev)} vs last month
+                    </p>
+                    <h3>Recurring payments · {year.slice(0, 4)}</h3>
                     <div className="trend">
                       {range(12).map((i) => {
-                        const n = total(
-                          currentYear.filter(
-                            (c) => +c.date.slice(5, 7) === i + 1 && !once(c.p),
-                          ),
-                        );
+                        const n = recurringByMonth[i];
                         return (
                           <button
                             key={i}
                             title={money(n)}
+                            aria-pressed={month(year, i) === start}
+                            aria-label={
+                              fmt(month(year, i), { month: "long" }) +
+                              " " +
+                              money(n)
+                            }
                             onClick={() => go(month(year, i))}
                           >
                             <i
@@ -551,11 +632,12 @@ export default function App({
                                   ? 5
                                   : Math.max(
                                       2,
-                                      (320 * n) / (total(currentYear) || 1),
+                                      (130 * n) /
+                                        Math.max(1, ...recurringByMonth),
                                     ),
                               }}
                             />
-                            {fmt(month(year, i), { month: "narrow" })}
+                            {fmt(month(year, i), { month: "short" })}
                           </button>
                         );
                       })}
@@ -576,6 +658,14 @@ export default function App({
                     {bars("method")}
                     <h3>Daily spending</h3>
                     <div className="heat">
+                      {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(
+                        (label) => (
+                          <small key={label}>{label}</small>
+                        ),
+                      )}
+                      {range(diff(start, grid)).map((i) => (
+                        <span key={"blank" + i} />
+                      ))}
                       {range(diff(end, start)).map((i) => {
                         const n = total(
                           current.filter((c) => c.date === day(start, i)),
@@ -608,7 +698,7 @@ export default function App({
                   </div>
                 ) : tab === 1 || view === "Agenda" ? (
                   <div className="pad">
-                    <h3>Scheduled and recorded</h3>
+                    <h3>Scheduled and recorded · {current.length}</h3>
                     {current.length ? current.map((c) => row(c)) : empty}
                     {tab === 1 && (
                       <>
@@ -642,17 +732,7 @@ export default function App({
                         }}
                       >
                         {fmt(month(year, i), { month: "long" })}
-                        <small>
-                          {money(
-                            total(
-                              currentYear.filter(
-                                (c) =>
-                                  +c.date.slice(5, 7) === i + 1 && !once(c.p),
-                              ),
-                            ),
-                          )}{" "}
-                          recurring
-                        </small>
+                        <small>{money(recurringByMonth[i])} recurring</small>
                       </button>
                     ))}
                   </div>
@@ -682,9 +762,11 @@ export default function App({
                           onKeyDown={(e) => {
                             if (
                               e.target === e.currentTarget &&
-                              e.key === "Enter"
-                            )
+                              (e.key === "Enter" || e.key === " ")
+                            ) {
+                              e.preventDefault();
                               add(d);
+                            }
                           }}
                           onClick={() => add(d)}
                           onDragOver={(e) => e.preventDefault()}
@@ -694,11 +776,13 @@ export default function App({
                                 c.p.id + c.key ===
                                 e.dataTransfer.getData("text/plain"),
                             );
-                            if (c) reschedule(c, d);
+                            if (c && !hidden) reschedule(c, d);
                           }}
                         >
-                          <b>{+d.slice(-2)}</b>
-                          {entries.slice(0, weekView ? 20 : 2).map((c) => (
+                          <b aria-current={d === today ? "date" : undefined}>
+                            {+d.slice(-2)}
+                          </b>
+                          {entries.slice(0, perDay).map((c) => (
                             <button
                               key={c.p.id + c.key}
                               className={
@@ -707,10 +791,22 @@ export default function App({
                                   ? "late"
                                   : c.p.auto
                                     ? "auto"
-                                    : "")
+                                    : once(c.p)
+                                      ? "once"
+                                      : "manual")
                               }
-                              title={c.p.name + " · " + c.status}
-                              draggable
+                              aria-label={[
+                                c.p.name,
+                                fmt(c.date),
+                                money(c.p.amount, c.p.currency),
+                                c.status,
+                              ].join(", ")}
+                              title={[
+                                c.p.name,
+                                money(c.p.amount, c.p.currency),
+                                c.status,
+                              ].join(" · ")}
+                              draggable={!hidden}
                               onDragStart={(e) =>
                                 e.dataTransfer.setData(
                                   "text/plain",
@@ -723,19 +819,20 @@ export default function App({
                               }}
                             >
                               <Logo {...c.p} />
-                              {money(c.p.amount, c.p.currency)}
+                              <span>{money(c.p.amount, c.p.currency)}</span>
                             </button>
                           ))}
-                          {entries.length > (weekView ? 20 : 2) && (
+                          {entries.length > perDay && (
                             <button
                               className="more"
+                              aria-label={"All payments on " + d}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 go(d);
                                 pop("day");
                               }}
                             >
-                              +{entries.length - (weekView ? 20 : 2)}
+                              +{entries.length - perDay}
                             </button>
                           )}
                         </div>
@@ -743,36 +840,43 @@ export default function App({
                     })}
                   </div>
                 )}
-                {!tab && (
+                {!tab && (view === "Month" || weekView) && (
                   <footer>
                     <span>Autopay</span>
-                    <span>Manual / one-time</span>
+                    <span>Manual</span>
+                    <span>One-time</span>
                     <span>Overdue</span>
                   </footer>
                 )}
               </section>
               <aside>
                 {(alerts.length > 0 || undo) && (
-                  <section className="panel pad balance">
-                    <h2>
-                      <Wallet /> Balance check
-                    </h2>
-                    {alerts.slice(0, 1).map((c) => (
-                      <div key={c.key}>
-                        {row(c, true)}
-                        <button className="wide" onClick={() => check(c)}>
-                          <Check /> Checked — balance is ready
-                        </button>
-                      </div>
-                    ))}
-                    {alerts.length > 1 && (
-                      <button onClick={() => pop("reminders")}>
-                        View all {alerts.length} checks <ArrowRight />
+                  <section className="panel balance">
+                    {alerts.length > 0 && (
+                      <button
+                        className="balanceLink"
+                        onClick={() => pop("reminders")}
+                      >
+                        <i>
+                          <Wallet />
+                        </i>
+                        <span>
+                          <b>Balance check</b>
+                          <small>
+                            {alerts.length}{" "}
+                            {alerts.length === 1 ? "autopay" : "autopays"} due
+                            within 3 days
+                          </small>
+                        </span>
+                        <ChevronRight />
                       </button>
                     )}
                     {undo && (
-                      <button onClick={() => check(undo, true)}>
-                        Undo · {undo.p.name}
+                      <button
+                        className="undo"
+                        onClick={() => check(undo, true)}
+                      >
+                        Undo check · {undo.p.name}
                       </button>
                     )}
                   </section>
@@ -784,31 +888,34 @@ export default function App({
                       title="All upcoming"
                       onClick={() => pop("upcoming")}
                     >
-                      <ArrowUpRight />
+                      View all <ArrowUpRight />
                     </button>
                   </h2>
-                  {future.length
-                    ? future.slice(0, 5).map((c) => row(c, true))
-                    : empty}
+                  {upcoming.length ? (
+                    upcoming.slice(0, 6).map((c) => row(c, true))
+                  ) : (
+                    <p className="muted">
+                      No upcoming payments
+                      {activeFilters ? " match your filters" : ""}.
+                    </p>
+                  )}
                 </section>
                 <section className="panel pad">
-                  <h2>Needs Looking</h2>
-                  {items
-                    .filter((p) => p.flag && p.state === "Active")
-                    .map((p) => (
-                      <button
-                        key={p.id}
-                        className="row"
-                        onClick={() => open(p)}
-                      >
-                        <Logo {...p} />
-                        {p.name}
-                        <ChevronRight />
-                      </button>
-                    ))}
-                  {!items.some((p) => p.flag && p.state === "Active") && (
-                    <small>No flagged payments</small>
-                  )}
+                  <h2>
+                    <span>
+                      <Flag />
+                      Needs Looking
+                    </span>
+                    <em>{flagged.length}</em>
+                  </h2>
+                  {flagged.map((p) => (
+                    <button key={p.id} className="row" onClick={() => open(p)}>
+                      <Logo {...p} />
+                      {p.name}
+                      <ChevronRight />
+                    </button>
+                  ))}
+                  {!flagged.length && <small>No flagged payments</small>}
                 </section>
               </aside>
             </div>
@@ -816,7 +923,12 @@ export default function App({
         )}
         {tab === 3 && (
           <section className="panel pad settings">
-            <h2>Preferences</h2>
+            <h2>
+              <span>
+                <Settings2 />
+                Preferences
+              </span>
+            </h2>
             <p>
               {api
                 ? "Private account"
@@ -834,8 +946,9 @@ export default function App({
                   });
                 }}
               >
-                Monthly budget (INR){" "}
+                <label htmlFor="budget">Monthly budget (INR)</label>
                 <input
+                  id="budget"
                   name="budget"
                   type="number"
                   required
@@ -865,6 +978,7 @@ export default function App({
                 }
               }}
             >
+              <BellRing />
               Enable 9 AM IST reminders
             </button>
             <small>
@@ -882,18 +996,18 @@ export default function App({
                 className="outline"
                 onClick={() => files(book, current, false)}
               >
-                Export CSV
+                <Download /> Export CSV
               </button>
               <button
                 disabled={hidden}
                 className="outline"
                 onClick={() => files(book, current, true)}
               >
-                Export ICS
+                <CalendarClock /> Export ICS
               </button>
             </div>
             <label>
-              Import CSV{" "}
+              <Upload /> Import CSV{" "}
               <input
                 type="file"
                 accept=".csv"
@@ -931,11 +1045,19 @@ export default function App({
         <div
           className="overlay"
           onMouseDown={(e) => {
-            if (e.target === e.currentTarget) pop("");
+            if (e.target === e.currentTarget)
+              pop(modal === "adjust" ? "review" : "");
           }}
         >
-          <div role="dialog" aria-modal className="dialog">
-            <h2>
+          <div
+            role="dialog"
+            aria-modal
+            aria-labelledby="dialogTitle"
+            tabIndex={-1}
+            ref={dialog}
+            className={"dialog " + modal}
+          >
+            <h2 id="dialogTitle">
               {modal === "review"
                 ? "Review drafts"
                 : modal === "adjust"
@@ -953,7 +1075,10 @@ export default function App({
                           : modal === "upcoming"
                             ? "Upcoming · next 12 months"
                             : "Balance checks"}
-              <button title="Close" onClick={() => pop("")}>
+              <button
+                title="Close"
+                onClick={() => pop(modal === "adjust" ? "review" : "")}
+              >
                 <X />
               </button>
             </h2>
@@ -1044,13 +1169,20 @@ export default function App({
                 </button>
               </>
             )}
-            {modal === "upcoming" && future.map((c) => row(c, true))}
+            {modal === "upcoming" &&
+              (upcoming.length ? upcoming.map((c) => row(c, true)) : empty)}
             {modal === "reminders" && (
               <>
                 {alerts.map((c) => (
                   <div key={c.key + c.p.id}>
                     {row(c, true)}
-                    <button onClick={() => check(c)}>
+                    <button
+                      className="primary wide"
+                      disabled={busy}
+                      onClick={() => check(c)}
+                    >
+                      {" "}
+                      <Check />
                       Checked — balance is ready
                     </button>
                   </div>
@@ -1260,7 +1392,7 @@ export default function App({
                   <input
                     value={draft.notes}
                     onChange={(e) => change({ notes: e.target.value })}
-                    placeholder="Never enter card numbers, PINs or passwords"
+                    placeholder="Leave out card details and PINs"
                   />
                 </label>
                 {!once(draft) && (
@@ -1363,11 +1495,19 @@ export default function App({
                 )}
               </form>
             )}
-            {error && <p className="red">{error}</p>}
+            {error && (
+              <p role="alert" className="red">
+                {error}
+              </p>
+            )}
           </div>
         </div>
       )}
-      {notice && <div className="toast">{notice}</div>}
+      {notice && (
+        <div role="status" className="toast">
+          {notice}
+        </div>
+      )}
     </>
   );
 }
