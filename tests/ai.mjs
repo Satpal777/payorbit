@@ -101,3 +101,42 @@ test("accepts schedule spelling variants and missing method without changing cad
   assert.equal(cycles([b], "2028-02-16", "2028-03-05")[0].date, "2028-03-01");
   assert.throws(() => drafts({ items: [{ ...row, rate: "fortnightly" }] }));
 });
+import { localDrafts } from "../src/localDrafts.ts";
+test("formatted local batches preserve numbers in names and recurring dates", () => {
+  const rows = localDrafts(
+    "Music ₹199 monthly autopay from 2027-01-06\nFund SIP 2 ₹1234 every 15 days autopay from 2027-01-24",
+  );
+  assert.deepEqual(
+    rows.map((p) => [p.name, p.amount, p.auto, p.flag]),
+    [
+      ["Music", 19900, true, false],
+      ["Fund SIP 2", 123400, true, false],
+    ],
+  );
+  assert.deepEqual(
+    cycles(rows, "2027-02-01", "2027-02-10").map((c) => c.date),
+    ["2027-02-06", "2027-02-08"],
+  );
+  assert.equal(localDrafts("Spent ₹100 on petrol today")[0].name, "petrol");
+  assert.equal(localDrafts("Tea ₹30 today\nMissing details"), null);
+  assert.equal(localDrafts("Fund ₹90 monthly autopay"), null);
+});
+test("AI parser accepts equivalent formats but rejects impossible amounts", () => {
+  const response = JSON.stringify([
+    { ...row, amount: "350.55", currency: "inr", category: "travel" },
+  ]);
+  assert.equal(drafts("```json\n" + response + "\n```")[0].amount, 35055);
+  assert.throws(() => drafts([{ ...row, amount: "3e4" }]));
+});
+test("model failures expose only a fixed issue identifier", async () => {
+  for (const [response, reason] of [
+    [{ items: [] }, "empty"],
+    ["bad", "format"],
+    [{ items: [{ ...row, auto: "false" }] }, "invalid"],
+  ]) {
+    await assert.rejects(
+      extract({ run: async () => ({ response }) }, "Tea"),
+      (e) => e.reason === reason && e.message === reason,
+    );
+  }
+});

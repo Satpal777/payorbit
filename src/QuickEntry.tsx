@@ -1,3 +1,4 @@
+import { localDrafts } from "./localDrafts";
 import { useState } from "react";
 import { ArrowRight, Sparkles } from "lucide-react";
 import { checkDescription } from "./ai";
@@ -16,10 +17,25 @@ const messages: Record<number, string> = {
   503: "AI is unavailable. Check the AI binding on the deployed Worker.",
 };
 export class DraftRequestError extends Error {
-  constructor(status: number) {
+  readonly status: number;
+  constructor(status: number, issue?: string | null) {
+    const detail =
+      status !== 422
+        ? undefined
+        : issue === "empty"
+          ? "AI found no complete payments. Include a start date for each plan."
+          : issue === "format"
+            ? "AI returned unreadable data. Switch to Local to review a formatted entry."
+            : issue === "invalid"
+              ? "A payment failed validation. Check currency, amount, recurrence and date."
+              : undefined;
     super(
-      (messages[status] ?? "The draft request failed.") + " (" + status + ")",
+      (detail ?? messages[status] ?? "The draft request failed.") +
+        " (" +
+        status +
+        ")",
     );
+    this.status = status;
   }
 }
 
@@ -44,6 +60,15 @@ export function QuickEntry({
         fail("");
         try {
           if (!ai || !api) {
+            const rows = localDrafts(text);
+            if (rows) {
+              review(rows);
+              return;
+            }
+            if (text.trim().includes("\n"))
+              throw Error(
+                "Use one payment per line, like Rent ₹500 monthly autopay from 2027-01-01",
+              );
             open(parseLine(text));
             return;
           }
@@ -53,6 +78,17 @@ export function QuickEntry({
             const data = await api("drafts", { text: clean, consent: true });
             review(data.items);
           } catch (error) {
+            if (
+              error instanceof DraftRequestError &&
+              error.status === 422 &&
+              localDrafts(text)
+            ) {
+              choose(false);
+              fail(
+                "AI could not prepare these drafts (422). Local entry recognized the text. Review it on this device.",
+              );
+              return;
+            }
             fail(
               error instanceof DraftRequestError
                 ? error.message
@@ -88,7 +124,7 @@ export function QuickEntry({
       <label>
         {ai
           ? "Describe up to six payments"
-          : "Enter one payment, then review before saving."}
+          : "Enter a payment or use one formatted line per expense."}
         <textarea
           required
           autoFocus
@@ -98,7 +134,7 @@ export function QuickEntry({
           placeholder={
             ai
               ? "Petrol ₹500 today, Swiggy ₹350 yesterday and Netflix ₹649 monthly on the 15th autopay"
-              : "Netflix 649 monthly on the 15th autopay via HDFC"
+              : "Rent ₹500 monthly autopay from 2027-01-01\nLunch ₹90 today"
           }
           value={text}
           onChange={(e) => set(e.target.value)}

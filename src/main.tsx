@@ -34,7 +34,11 @@ else {
             body: body ? JSON.stringify(body) : undefined,
             cache: "no-store",
           });
-          if (!r.ok && path === "drafts") throw new DraftRequestError(r.status);
+          if (!r.ok && path === "drafts")
+            throw new DraftRequestError(
+              r.status,
+              r.headers.get("X-Draft-Issue"),
+            );
           if (!r.ok)
             throw Error(
               r.status === 409

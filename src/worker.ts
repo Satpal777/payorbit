@@ -112,6 +112,8 @@ app.post("/api/drafts", bodyLimit({ maxSize: 4096 }), async (c) => {
     const items = await extract(c.env.AI, text);
     return c.json({ items });
   } catch (error) {
+    if (error instanceof DraftFormatError)
+      c.header("X-Draft-Issue", error.reason);
     return error instanceof DraftFormatError
       ? c.text("Invalid model output", 422)
       : c.text("AI request failed", 502);
