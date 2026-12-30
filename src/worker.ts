@@ -1,3 +1,4 @@
+import { candidate, converse, sanitize } from "./assistant.ts";
 import { checkDescription, extract, DraftFormatError } from "./ai.ts";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -117,6 +118,35 @@ app.post("/api/drafts", bodyLimit({ maxSize: 4096 }), async (c) => {
     return error instanceof DraftFormatError
       ? c.text("Invalid model output", 422)
       : c.text("AI request failed", 502);
+  }
+});
+app.post("/api/assist", bodyLimit({ maxSize: 24000 }), async (c) => {
+  if (!c.req.header("Content-Type")?.startsWith("application/json"))
+    return c.text("Invalid request", 415);
+  let text: string, focus;
+  try {
+    const body = await c.req.json<{
+      consent?: boolean;
+      text?: unknown;
+      focus?: unknown;
+    }>();
+    if (body?.consent !== true) return c.text("Consent required", 400);
+    text = sanitize(body.text).text;
+    focus = body.focus == null ? undefined : candidate(body.focus);
+  } catch {
+    return c.text("Remove sensitive details and check the message", 400);
+  }
+  try {
+    if (!(await c.env.AI_LIMIT.limit({ key: "owner" })).success)
+      return c.text("Try again later", 429);
+  } catch {
+    return c.text("Request limiter unavailable", 500);
+  }
+  if (!c.env.AI) return c.text("AI unavailable", 503);
+  try {
+    return c.json({ items: await converse(c.env.AI, text, focus) });
+  } catch {
+    return c.text("Could not prepare drafts", 422);
   }
 });
 app.get("/api/book", async (c) => {

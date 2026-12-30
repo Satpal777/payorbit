@@ -23,7 +23,8 @@ else {
           [error, fail] = useState(false);
         async function api(path: string, body?: unknown) {
           const token = await getToken();
-          if (!token && path === "drafts") throw new DraftRequestError(401);
+          if (!token && (path === "drafts" || path === "assist"))
+            throw new DraftRequestError(401);
           if (!token) throw Error("Sign in again");
           const r = await fetch("/api/" + path, {
             method: body ? "POST" : "GET",
@@ -34,7 +35,7 @@ else {
             body: body ? JSON.stringify(body) : undefined,
             cache: "no-store",
           });
-          if (!r.ok && path === "drafts")
+          if (!r.ok && (path === "drafts" || path === "assist"))
             throw new DraftRequestError(
               r.status,
               r.headers.get("X-Draft-Issue"),

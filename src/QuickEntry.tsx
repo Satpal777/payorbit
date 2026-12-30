@@ -1,18 +1,31 @@
-import { localDrafts } from "./localDrafts";
 import { useRef, useEffect, useState } from "react";
-import { ArrowRight, Sparkles } from "lucide-react";
-import { messages, collect, maxBatch } from "./batch";
-import { Logo } from "./logo";
-import "./chat.css";
+import {
+  ArrowUp,
+  Sparkles,
+  ShieldCheck,
+  CheckCircle2,
+  MessageCircleQuestion,
+  X,
+  Pencil,
+} from "lucide-react";
+import {
+  sanitize,
+  candidate,
+  missing,
+  toPayment,
+  fromPayment,
+  type Candidate,
+} from "./assistant";
 import { parseLine } from "./entry";
+import { Logo } from "./logo";
 import type { Payment } from "./engine";
-
+import "./chat.css";
 const errors: Record<number, string> = {
   400: "Check the message length and remove any sensitive details.",
   401: "Sign in again and retry.",
   403: "Access denied. Check your owner account and sign in again.",
   413: "Shorten your message and try again.",
-  422: "AI returned incomplete or invalid drafts. Try one payment with its amount and start date.",
+  422: "AI couldn’t interpret this message safely. Try rephrasing it.",
   429: "Too many requests. Wait one minute before retrying.",
   500: "The AI request limiter failed. Check the AI_LIMIT binding in Cloudflare.",
   502: "Cloudflare AI could not complete the request. Check Workers AI usage and availability.",
@@ -41,29 +54,34 @@ export class DraftRequestError extends Error {
   }
 }
 
-type Turn = { text: string; ids: string[] };
+type PartialDraft = { id: string; data: Candidate };
+type Turn = { text: string; reply: string };
 export function QuickEntry({
   api,
   open,
   review,
   batch,
   append,
+  replace,
   clear,
   duplicate,
 }: {
-  api?: (path: string, body: unknown) => Promise<{ items: Payment[] }>;
+  api?: (path: string, body: unknown) => Promise<{ items: unknown[] }>;
   open: (p: Payment) => void;
-  review: (batch: Payment[]) => void;
+  review: (rows: Payment[]) => void;
   batch: Payment[];
   append: (rows: Payment[]) => void;
+  replace: (rows: Payment[]) => void;
   clear: () => void;
   duplicate: (row: Payment) => boolean;
 }) {
   const [text, set] = useState(""),
-    [ai, choose] = useState(false),
     [pending, wait] = useState(false),
     [error, fail] = useState("");
+  const [partials, setPartials] = useState<PartialDraft[]>([]),
+    [target, select] = useState("");
   const [turns, update] = useState<Turn[]>([]);
+  const [preview, setPreview] = useState<string | null>(null);
   const log = useRef<HTMLDivElement>(null),
     alive = useRef(true),
     lock = useRef(false);
@@ -75,262 +93,384 @@ export function QuickEntry({
   }, []);
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [turns, pending, ai]);
-  const left = maxBatch - batch.length;
-  async function submit() {
-    if (lock.current) return;
+  }, [turns, pending]);
+  const partial = partials.find((p) => p.id === target);
+  const ready = batch.find((p) => p.id === target);
+  const focus = partial?.data ?? (ready ? fromPayment(ready) : undefined);
+  const total = batch.length + partials.length;
+  async function submit(confirmed = false) {
+    if (lock.current || !text.trim()) return;
     fail("");
     try {
-      if (!ai || !api) {
-        const rows =
-          text.length <= 600 && text.trim().split(/\r?\n/).length <= 6
-            ? localDrafts(text)
-            : await collect(
-                messages(text, left),
-                left,
-                async (part) => localDrafts(part) ?? [],
-              ).catch(() => null);
-        if (rows) {
-          if (api) {
-            choose(true);
-            update([{ text, ids: rows.map((p) => p.id) }]);
-            set("");
-          }
-          review(rows);
-          return;
-        }
-        if (text.trim().includes("\n"))
-          throw Error(
-            "Use one payment per line, like Rent ₹500 monthly autopay from 2027-01-01",
-          );
-        open(parseLine(text));
+      const cleaned = sanitize(text);
+      if (cleaned.masked && !confirmed) {
+        setPreview(cleaned.text);
         return;
       }
-      const chunks = messages(text, left);
+      if (!api) {
+        open(parseLine(cleaned.text));
+        return;
+      }
+      if (total >= 24 && !focus)
+        throw Error("Review or remove some drafts first (24 max).");
       lock.current = true;
       wait(true);
-      let requestFailed = false;
-      try {
-        const rows = await collect(chunks, left, async (part) => {
-          if (!alive.current) throw Error();
-          try {
-            return (await api("drafts", { text: part, consent: true })).items;
-          } catch (err) {
-            requestFailed = true;
-            throw err;
-          }
-        });
-        if (!alive.current) return;
-        append(rows);
+      setPreview(null);
+      const result = await api("assist", {
+        text: cleaned.text,
+        consent: true,
+        ...(focus ? { focus } : {}),
+      });
+      if (!alive.current) return;
+      if (
+        !Array.isArray(result.items) ||
+        result.items.length > 12 ||
+        (focus && result.items.length > 1)
+      )
+        throw Error("Unexpected reply");
+      const rows = result.items.map(candidate);
+      if (!rows.length) {
         update((old) =>
-          [...old, { text: text.trim(), ids: rows.map((r) => r.id) }].slice(
-            -maxBatch,
-          ),
+          [
+            ...old,
+            {
+              text: cleaned.text,
+              reply:
+                "Tell me which expense you want to add, including whatever details you know.",
+            },
+          ].slice(-30),
         );
         set("");
-      } catch (err) {
-        if (err instanceof DraftRequestError) {
-          const local = [422, 429, 502, 503].includes(err.status)
-            ? await collect(
-                chunks,
-                left,
-                async (part) => localDrafts(part) ?? [],
-              ).catch(() => null)
-            : null;
-          if (local) {
-            fail(
-              "AI couldn’t process this message. You can add these drafts locally instead.",
-            );
-            setFallback(local);
-          } else fail(err.message);
-        } else
-          fail(
-            requestFailed
-              ? "Could not reach AI assist. Your earlier drafts are safe."
-              : (err as Error).message,
-          );
-      } finally {
-        lock.current = false;
-        wait(false);
+        return;
       }
+      if (total + rows.length - (focus ? 1 : 0) > 24)
+        throw Error("Review or remove some drafts first (24 max).");
+      const complete = rows.filter((p) => !missing(p).length).map(toPayment);
+      const incomplete = rows
+        .filter((p) => missing(p).length)
+        .map((data) => ({ id: crypto.randomUUID(), data }));
+      if (ready && incomplete.length)
+        throw Error(
+          "The correction is incomplete. Your original draft is unchanged.",
+        );
+      if (ready && complete.length) {
+        const replacement = {
+          ...ready,
+          ...complete[0],
+          id: ready.id,
+        };
+        replace(batch.map((p) => (p.id === ready.id ? replacement : p)));
+      } else append(complete);
+      setPartials((old) =>
+        old.filter((p) => p.id !== partial?.id).concat(incomplete),
+      );
+      select(
+        incomplete[0]?.id ??
+          partials.find((p) => p.id !== partial?.id)?.id ??
+          "",
+      );
+      update((old) =>
+        [
+          ...old,
+          {
+            text: cleaned.text,
+            reply:
+              (complete.length
+                ? complete.length +
+                  " draft" +
+                  (complete.length === 1 ? "" : "s") +
+                  " ready. "
+                : "") +
+              (incomplete.length
+                ? "I need a few details. Select an item below to answer."
+                : "Review, correct or keep adding expenses."),
+          },
+        ].slice(-30),
+      );
+      set("");
     } catch (err) {
-      fail((err as Error).message);
+      if (alive.current)
+        fail(
+          err instanceof DraftRequestError
+            ? err.message
+            : err instanceof Error
+              ? err.message
+              : "Could not prepare the drafts. Try again.",
+        );
+    } finally {
+      lock.current = false;
+      if (alive.current) wait(false);
     }
   }
-  const [fallback, setFallback] = useState<Payment[] | null>(null);
   function reset() {
-    if (confirm("Clear this chat and all unsaved drafts?")) {
+    if (confirm("Clear the conversation and all unsaved drafts?")) {
       clear();
+      setPartials([]);
+      select("");
       update([]);
       set("");
       fail("");
-      setFallback(null);
+      setPreview(null);
     }
   }
   return (
     <form
-      className="chatForm"
+      className="chatForm betaChat"
       onSubmit={(e) => {
         e.preventDefault();
-        setFallback(null);
         void submit();
       }}
     >
-      {api && (
-        <div className="entrySwitch">
-          {["Local", "AI assist"].map((label, i) => (
-            <button
-              type="button"
-              key={label}
-              disabled={pending || (!i && batch.length > 0)}
-              aria-pressed={ai === !!i}
-              onClick={() => {
-                choose(!!i);
-                fail("");
-                setFallback(null);
-              }}
+      <div className="betaHero">
+        <div className="betaMark">
+          <Sparkles size={22} />
+        </div>
+        <div>
+          <div className="betaTitle">
+            PayOrbit AI <span>Beta</span>
+          </div>
+          <small>Private expense assistant</small>
+        </div>
+        <button
+          type="button"
+          className="betaClear"
+          disabled={pending}
+          onClick={reset}
+        >
+          Clear
+        </button>
+      </div>
+      <div className="betaStats">
+        <span>
+          <CheckCircle2 size={15} /> {batch.length} ready
+        </span>
+        <span>
+          <MessageCircleQuestion size={15} /> {partials.length} need details
+        </span>
+        <span>{total}/24</span>
+      </div>
+      <div
+        className="chatLog betaLog"
+        role="log"
+        aria-label="Expense chat"
+        ref={log}
+      >
+        {!turns.length && (
+          <div className="betaWelcome">
+            <b>What did you spend today?</b>
+            <p>
+              Tell me about your payments in your own words. I’ll ask for
+              anything missing.
+            </p>
+            <div className="betaChips">
+              {[
+                "Spent on petrol today",
+                "I started a monthly subscription",
+                "I have several payments to add",
+              ].map((h) => (
+                <button
+                  key={h}
+                  type="button"
+                  onClick={() => {
+                    set(h);
+                    setPreview(null);
+                    fail("");
+                  }}
+                >
+                  {h}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {turns.map((turn, i) => (
+          <div key={i}>
+            <p className="sent">{turn.text}</p>
+            <div className="reply">{turn.reply}</div>
+          </div>
+        ))}
+        {pending && (
+          <div className="reply" role="status">
+            Preparing your expense drafts…
+          </div>
+        )}
+      </div>
+      {partials.length > 0 && (
+        <section className="betaQueue" aria-label="Needs details">
+          <small>NEEDS DETAILS</small>
+          {partials.map((p) => (
+            <div
+              key={p.id}
+              className={"betaItem " + (target === p.id ? "selected" : "")}
             >
-              {i === 1 && <Sparkles />}
-              {label}
-            </button>
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() => {
+                  select(p.id);
+                  setPreview(null);
+                }}
+              >
+                <b>
+                  {p.data.name || "Unnamed expense"}{" "}
+                  {p.data.amount
+                    ? " · " + (p.data.currency || "") + " " + p.data.amount
+                    : ""}
+                </b>
+                <small>What's the {missing(p.data).join(", ")}?</small>
+              </button>
+              <button
+                type="button"
+                title="Remove incomplete draft"
+                disabled={pending}
+                onClick={() => {
+                  setPartials((old) => old.filter((x) => x.id !== p.id));
+                  if (target === p.id) select("");
+                  setPreview(null);
+                }}
+              >
+                <X size={16} />
+              </button>
+            </div>
           ))}
+        </section>
+      )}
+      {batch.length > 0 && (
+        <section className="betaQueue" aria-label="Ready drafts">
+          <small>READY TO REVIEW</small>
+          {batch.map((p) => (
+            <div
+              className={"betaItem " + (target === p.id ? "selected" : "")}
+              key={p.id}
+            >
+              <Logo {...p} />
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() => {
+                  select(p.id);
+                  setPreview(null);
+                }}
+              >
+                <b>
+                  {p.name} · {p.currency} {p.amount / 100}
+                </b>
+                <small>
+                  {p.date} · {p.rate}
+                  {p.auto ? " · Autopay" : ""}
+                  {duplicate(p) ? " · Possible duplicate" : ""}
+                </small>
+              </button>
+              <button
+                type="button"
+                disabled={pending}
+                title={"Correct " + p.name}
+                onClick={() => {
+                  select(p.id);
+                  setPreview(null);
+                }}
+              >
+                <Pencil size={16} />
+              </button>
+            </div>
+          ))}
+        </section>
+      )}
+      {focus && (
+        <div className="betaFocus">
+          Replying about <b>{focus.name || "this expense"}</b>
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => {
+              select("");
+              setPreview(null);
+            }}
+          >
+            New expense <X size={14} />
+          </button>
         </div>
       )}
-      {ai && (
-        <>
-          <div className="chatHeader">
-            <b>
-              {batch.length} / {maxBatch} drafts
-            </b>
-            <button
-              type="button"
-              disabled={pending || (!turns.length && !text)}
-              onClick={reset}
-            >
-              Clear chat
-            </button>
-          </div>
-          <div
-            className="chatLog"
-            role="log"
-            aria-label="Expense chat"
-            ref={log}
-          >
-            {!turns.length && (
-              <div className="reply">
-                Add several expenses together or keep sending messages. For more
-                than six, put one complete payment on each line.
-              </div>
-            )}
-            {turns.map((turn, i) => {
-              const active = batch.filter((p) => turn.ids.includes(p.id));
-              return (
-                <div key={i}>
-                  <p className="sent">{turn.text}</p>
-                  <div className="reply">
-                    {active.length
-                      ? active.map((p) => (
-                          <div className="draftLine" key={p.id}>
-                            <Logo {...p} />
-                            <span>
-                              {p.name}
-                              <small>
-                                {p.date} · {p.rate}
-                                {p.auto ? " · Autopay" : ""}
-                              </small>
-                              {duplicate(p) && (
-                                <small className="red">
-                                  Possible duplicate
-                                </small>
-                              )}
-                            </span>
-                            <b>
-                              {p.currency} {p.amount / 100}
-                            </b>
-                          </div>
-                        ))
-                      : "Drafts removed"}
-                  </div>
-                </div>
-              );
-            })}
-            {pending && <div className="reply">Preparing drafts…</div>}
-          </div>
-        </>
-      )}
-      <label>
-        {ai
-          ? "New expenses"
-          : "Enter a payment or use one formatted line per expense."}
+      <label className="betaCompose">
+        <span>
+          {focus
+            ? "Add missing details or correct this draft"
+            : "Message PayOrbit AI"}
+        </span>
         <textarea
           required
           autoFocus
-          disabled={pending || !left}
-          rows={ai ? 3 : 4}
+          rows={3}
+          disabled={pending}
           placeholder={
-            ai
-              ? "Lunch ₹240 today\nMusic ₹99 monthly autopay from 2027-01-05"
-              : "Rent ₹500 monthly autopay from 2027-01-01\nLunch ₹90 today"
+            focus
+              ? "e.g. Monthly, on the 15th, autopay"
+              : "e.g. Petrol ₹500 yesterday, lunch ₹250 today"
           }
           value={text}
           onChange={(e) => {
             set(e.target.value);
             fail("");
-            setFallback(null);
+            setPreview(null);
           }}
         />
       </label>
-      {ai && (
-        <small>
-          Cloudflare AI receives only your new message, in up to four requests.
-          Leave out account details and PINs. Edit earlier drafts in Review.
-          Chat clears on close. Nothing saves until you tap Save.
-        </small>
+      {preview && (
+        <div className="betaMask">
+          <b>Identifiers masked</b>
+          <p>{preview}</p>
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => void submit(true)}
+          >
+            Send masked message
+          </button>
+          <button type="button" onClick={() => setPreview(null)}>
+            Edit message
+          </button>
+        </div>
       )}
       {error && (
         <div className="red" role="alert">
           {error}
         </div>
       )}
-      {fallback && (
-        <button
-          type="button"
-          className="outline"
-          onClick={() => {
-            const rows = fallback;
-            if (!rows || rows.length > left) {
-              fail("Review your existing drafts first.");
-              return;
-            }
-            append(rows);
-            update((old) =>
-              [...old, { text, ids: rows.map((p) => p.id) }].slice(-maxBatch),
-            );
-            set("");
-            fail("");
-            setFallback(null);
-          }}
-        >
-          Add locally
-        </button>
-      )}
       <div className="chatActions">
-        {ai && batch.length > 0 && (
+        {batch.length > 0 && (
           <button
             type="button"
             className="outline"
             disabled={pending}
-            onClick={() => review(batch)}
+            onClick={() => {
+              if (
+                partials.length &&
+                !confirm(
+                  "Review complete drafts only? Unfinished expenses will not be saved.",
+                )
+              )
+                return;
+              review(batch);
+            }}
           >
             Review {batch.length}
           </button>
         )}
-        {left > 0 && (
-          <button className="primary" disabled={pending}>
-            {pending ? "Preparing…" : ai ? "Send to AI" : "Review payment"}{" "}
-            <ArrowRight />
-          </button>
-        )}
+        <button
+          className="primary"
+          disabled={pending || !text.trim() || !!preview}
+        >
+          {pending ? "Thinking…" : api ? "Send" : "Review payment"}{" "}
+          <ArrowUp size={18} />
+        </button>
+      </div>
+      <div className="betaPrivacy">
+        <ShieldCheck size={17} />
+        <small>
+          {api
+            ? "Cloudflare AI receives your screened message and, when selected, that draft’s fields. No saved payment history. Chat clears on close. Save only after review."
+            : "Offline demo only. Live AI requires your signed-in account."}
+        </small>
       </div>
     </form>
   );

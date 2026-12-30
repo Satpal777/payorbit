@@ -106,9 +106,9 @@ test("authorized read/write, encrypted at rest, conflict, wrong user denied", as
   );
   const input = { text: "Fuel 100", consent: true };
   let calls = 0;
-  const assist = (body, override = {}) =>
+  const assist = (body, override = {}, path = "drafts") =>
     worker.fetch(
-      new Request(origin + "/api/drafts", {
+      new Request(origin + "/api/" + path, {
         method: "POST",
         headers: {
           origin,
@@ -183,4 +183,48 @@ test("authorized read/write, encrypted at rest, conflict, wrong user denied", as
   assert.match(draftResponse.headers.get("Cache-Control"), /no-store/);
   assert.equal((await draftResponse.json()).items[0].amount, 10000);
   assert.equal(calls, 1);
+
+  const beta = (body, override = {}) => assist(body, override, "assist");
+  assert.equal((await beta(input, { OWNER_ID: "other" })).status, 403);
+  assert.equal((await beta({ ...input, consent: false })).status, 400);
+  assert.equal((await beta({ ...input, text: "OTP 123" })).status, 400);
+  assert.equal(
+    (
+      await beta(input, {
+        AI_LIMIT: { limit: async () => ({ success: false }) },
+      })
+    ).status,
+    429,
+  );
+  const reply = await beta(
+    { text: "Fuel 100 card 4111 1111 1111 1111", consent: true },
+    {
+      AI: {
+        run: async (_model, opts) => {
+          assert(!JSON.stringify(opts).includes("4111"));
+          assert(!JSON.stringify(opts).includes("SyntheticRecord"));
+          return {
+            response: {
+              items: [
+                {
+                  name: "Fuel",
+                  amount: 100,
+                  currency: "INR",
+                  date: "",
+                  rate: "",
+                  category: "Travel",
+                  mode: "",
+                  method: "",
+                  flag: "no",
+                  notes: "",
+                },
+              ],
+            },
+          };
+        },
+      },
+    },
+  );
+  assert.equal(reply.status, 200);
+  assert.equal((await reply.json()).items[0].date, "");
 });

@@ -1,4 +1,3 @@
-import { maxBatch } from "./batch";
 import { useState as state, useEffect, useRef, type ReactNode } from "react";
 import {
   CalendarDays,
@@ -103,7 +102,10 @@ export default function App({
       pop("review");
       return;
     }
-    if (batch.length && !confirm("Discard all unsaved drafts and chat?"))
+    if (
+      (batch.length || modal === "quick") &&
+      !confirm("Discard all unsaved drafts and chat?")
+    )
       return;
     warn("");
     pop("");
@@ -374,7 +376,7 @@ export default function App({
               }}
             >
               <Sparkles />
-              Quick entry
+              {api ? "AI assistant" : "Quick entry"}
             </button>
             <button className="primary desktop" onClick={() => add()}>
               <Plus /> Add payment
@@ -957,7 +959,9 @@ export default function App({
                     : modal === "day"
                       ? fmt(date)
                       : modal === "quick"
-                        ? "Quick entry"
+                        ? api
+                          ? "AI assistant"
+                          : "Quick entry"
                         : modal === "move"
                           ? "Reschedule to " + fmt(move)
                           : modal === "upcoming"
@@ -975,6 +979,7 @@ export default function App({
                   batch={batch}
                   duplicate={repeated}
                   append={(rows) => stage((prev) => prev.concat(rows))}
+                  replace={stage}
                   clear={() => stage([])}
                   review={(rows) => {
                     stage(rows);
@@ -990,7 +995,7 @@ export default function App({
                   Check each amount and date. Tap a payment to edit it. Nothing
                   has been saved yet.
                 </small>
-                {api && batch.length < maxBatch && (
+                {api && (
                   <button
                     className="outline wide"
                     disabled={busy}
