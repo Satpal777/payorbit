@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { useEffect, useState } from "react";
+import { Invite } from "./Invite";
 import App from "./App";
 import { DraftRequestError } from "./QuickEntry";
 import { sample } from "./sample";
@@ -12,7 +13,19 @@ else if (!import.meta.env.VITE_CLERK_PUBLISHABLE_KEY)
   root.render(<p>PayOrbit is locked. Configure Clerk before use.</p>);
 else {
   import("@clerk/react").then(
-    ({ ClerkProvider, SignIn, useAuth, UserButton }) => {
+    ({ ClerkProvider, SignIn, SignUp, useWaitlist, useAuth, UserButton }) => {
+      function RequestAccess() {
+        const { waitlist } = useWaitlist();
+        return (
+          <Invite
+            join={async (emailAddress) => {
+              const { error } = await waitlist.join({ emailAddress });
+              return !error;
+            }}
+          />
+        );
+      }
+
       function Secure() {
         const { isLoaded, isSignedIn, getToken, userId } = useAuth();
         const [data, set] = useState<{
@@ -50,23 +63,37 @@ else {
         }
         useEffect(() => {
           set(null);
+          fail(false);
           if (userId)
             api("book")
               .then((d: any) => set({ ...d, owner: userId }))
               .catch(() => fail(true));
         }, [userId]);
         if (!isLoaded) return null;
-        if (!isSignedIn)
-          return (
-            <center>
-              <SignIn />
-            </center>
-          );
+        if (!isSignedIn) {
+          const path = location.pathname.replace(/\/+$/, "");
+          if (
+            path === "/sign-in" &&
+            !new URLSearchParams(location.search).has("__clerk_ticket")
+          )
+            return (
+              <center>
+                <SignIn routing="hash" forceRedirectUrl="/" />
+              </center>
+            );
+          if (new URLSearchParams(location.search).has("__clerk_ticket"))
+            return (
+              <center>
+                <SignUp routing="hash" forceRedirectUrl="/" />
+              </center>
+            );
+          return <RequestAccess />;
+        }
         if (!data || data.owner !== userId)
           return (
             <center>
               {error
-                ? "Locked. Check owner access and reload."
+                ? "Access unavailable. Use the email that received your invitation, then reload."
                 : "Opening PayOrbit…"}{" "}
               <UserButton />
             </center>
