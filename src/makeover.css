@@ -1,0 +1,654 @@
+body {
+  --accent: #5543d7;
+  --soft: #efedff;
+  --line: #e5e6ee;
+  background: #f6f7fb;
+  color: #17192d;
+}
+body,
+button,
+select,
+input,
+textarea {
+  font-feature-settings: "ss01", "cv11";
+}
+.wrap {
+  width: min(93%, 1400px);
+}
+button {
+  transition:
+    background-color 0.16s,
+    color 0.16s,
+    box-shadow 0.16s;
+}
+button:focus-visible,
+.cell:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 3px solid #8171f5;
+  outline-offset: 2px;
+  z-index: 1;
+}
+header {
+  background: #fff;
+}
+.head strong {
+  letter-spacing: -1.2px;
+  font-size: 23px;
+}
+.head strong svg {
+  background: var(--accent);
+  color: #fff;
+  padding: 6px;
+  border-radius: 12px;
+  width: 36px;
+  height: 36px;
+}
+.head > .flex button {
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+}
+nav button.active {
+  font-weight: 650;
+}
+.heading {
+  margin: 28px 0 21px;
+}
+h1 {
+  font-size: clamp(25px, 2.3vw, 34px);
+  font-weight: 680;
+  letter-spacing: -0.05em;
+}
+.heading small {
+  font-weight: 480;
+}
+.heading button,
+.primary,
+.outline {
+  border-radius: 12px;
+  font-weight: 600;
+}
+.primary {
+  box-shadow: 0 3px 5px #4437a120;
+}
+.heading .outline {
+  color: var(--accent);
+  border-color: #dcd8fc;
+}
+.cards {
+  gap: 16px;
+  margin-bottom: 20px;
+}
+article,
+.panel,
+.dialog {
+  border-radius: 19px;
+  box-shadow: 0 2px 4px #23225504;
+}
+.cards article {
+  padding: 20px 22px;
+  min-width: 0;
+}
+.cards article .flex {
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 580;
+  color: #515571;
+}
+.cards article .flex svg {
+  color: var(--accent);
+  stroke-width: 2;
+}
+.cards article:nth-child(2) .flex svg {
+  color: #cb731e;
+}
+.cards article:nth-child(4) .flex svg {
+  color: #138961;
+}
+.cards article strong {
+  font-weight: 670;
+  letter-spacing: -0.05em;
+  font-size: clamp(23px, 2vw, 32px);
+  margin: 13px 0 4px;
+  line-height: 1.2;
+  position: relative;
+  z-index: 1;
+  font-variant-numeric: tabular-nums;
+}
+.cards article small {
+  font-size: 12px;
+  color: #656a81;
+  font-weight: 470;
+  position: relative;
+}
+.cards .totalCard {
+  color: #fff;
+  background: #322778;
+  border-color: #322778;
+  isolation: isolate;
+}
+.cards .totalCard .flex,
+.cards .totalCard .flex svg,
+.cards .totalCard small {
+  color: #e2ddff;
+}
+.orbits {
+  position: absolute;
+  right: -24px;
+  bottom: -23px;
+  width: 155px;
+  height: 155px;
+  z-index: -1;
+}
+.orbits g {
+  stroke-width: 1.2;
+}
+.weekBars,
+.logoPile,
+.budgetRing {
+  position: absolute;
+  right: 19px;
+  top: 43%;
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+}
+.weekBars i {
+  background: #f7ab57;
+  width: 5px;
+  border-radius: 3px;
+}
+.logoPile {
+  gap: 0;
+}
+.logoPile .logo {
+  border-radius: 50%;
+  width: 29px;
+  height: 29px;
+  margin-left: -7px;
+  background: white;
+  box-shadow:
+    0 0 0 2px #fff,
+    0 1px 5px #39304733;
+}
+.logoPile img,
+.logoPile svg {
+  width: 17px;
+  height: 17px;
+  border-radius: 4px;
+}
+.budgetRing {
+  width: 56px;
+  height: 56px;
+  stroke-width: 5;
+  top: 33%;
+}
+.layout {
+  gap: 20px;
+  grid-template-columns: minmax(0, 1fr) 324px;
+}
+.tools {
+  padding: 16px 19px;
+}
+.tools h2 {
+  order: -1;
+  margin-right: 12px;
+  letter-spacing: -0.04em;
+  font-weight: 660;
+  font-size: 20px;
+}
+.tools .flex > button[aria-label],
+.tools button[title] {
+  border: 1px solid var(--line);
+  padding: 7px;
+  min-height: 34px;
+}
+.viewSwitch {
+  display: none;
+}
+.grid > small {
+  color: #63677d;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  font-size: 11px;
+  background: #f9fafc;
+}
+.cell {
+  min-height: 105px;
+  padding: 6px 7px;
+}
+.cell > b {
+  font-weight: 600;
+}
+.current {
+  background: #f7f6ff;
+  box-shadow: inset 0 0 0 1.5px #7767e5;
+}
+.chip {
+  padding: 5px;
+  gap: 6px;
+  text-align: left;
+  color: #185b51;
+  background: #e2f6ef;
+  line-height: 1.25;
+}
+.chip.auto {
+  background: #efedff;
+  color: #4738a7;
+}
+.chip.late {
+  background: #ffe9eb;
+  color: #af253c;
+}
+.chipInfo {
+  font-size: 12px;
+  font-weight: 660;
+  min-width: 0;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chipInfo > span {
+  display: block;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 510;
+  margin-bottom: 1px;
+}
+.chip .logo {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: white;
+}
+.chip .logo img,
+.chip .logo svg {
+  width: 17px;
+  height: 17px;
+}
+.chip:hover {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+footer span:nth-child(2):before {
+  background: #40ac8c;
+}
+aside {
+  gap: 16px;
+}
+aside h2 {
+  font-weight: 660;
+  letter-spacing: -0.035em;
+}
+aside .panel {
+  padding: 19px;
+}
+aside .balance {
+  background: #fff7e6;
+  border: 1px solid #f8dfb5;
+}
+.balance .wide {
+  background: #fffdf9;
+  border: 1px solid #edcf9f;
+  border-radius: 11px;
+}
+.balance .wide:hover {
+  background: #ffedc8;
+}
+aside .row .logo {
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px #292c4a0d;
+}
+aside .row small {
+  font-size: 11px;
+}
+aside .row span:last-child small {
+  background: #f2f4f8;
+  color: #535975;
+  border-radius: 20px;
+  padding: 2px 7px;
+  display: inline-block;
+  font-weight: 540;
+}
+aside .row span:last-child small.purple {
+  color: #5040bb;
+  background: #eeebff;
+}
+.row span:nth-child(2) {
+  flex: 1;
+}
+.row span:last-child {
+  flex: none;
+}
+.overlay {
+  background: #1b1b395c;
+  backdrop-filter: blur(5px);
+}
+.dialog {
+  outline: none;
+  box-shadow: 0 20px 90px #16133333;
+  max-width: 100vw;
+}
+.dialog h2 button {
+  background: #f4f5f9;
+  border-radius: 50%;
+}
+.dialog input,
+.dialog select,
+.dialog textarea {
+  border-radius: 11px;
+}
+.dialog .betaHero {
+  padding-top: 0;
+}
+.dialog .betaWelcome {
+  padding: 12px;
+  background: #f7f6ff;
+  border-radius: 15px;
+}
+.dialog .betaWelcome b {
+  font-size: 19px;
+}
+.dialog .betaLog {
+  min-height: 110px;
+  max-height: 34dvh;
+}
+.forecast svg {
+  width: 100%;
+  height: 100%;
+  stroke-width: 1;
+}
+.forecast {
+  margin: 16px 0;
+  min-width: 0;
+}
+@media (min-width: 1101px) {
+  .viewSwitch {
+    display: flex;
+    padding: 3px;
+    border-radius: 11px;
+    background: #f2f3f8;
+    margin-right: 6px;
+  }
+  .viewSwitch button {
+    color: #5a5f76;
+    padding: 6px 11px;
+    font-size: 12px;
+    min-height: 30px;
+  }
+  .viewSwitch button[aria-pressed="true"] {
+    color: var(--accent);
+    background: white;
+    box-shadow: 0 1px 4px #20204815;
+  }
+  .tools .select {
+    display: none;
+  }
+}
+@media (max-width: 1160px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr) 286px;
+  }
+  .cards article {
+    padding: 16px;
+  }
+  .weekBars,
+  .logoPile {
+    display: none;
+  }
+  .budgetRing {
+    width: 40px;
+    height: 40px;
+    right: 12px;
+  }
+  .orbits {
+    right: -51px;
+  }
+  .chipInfo {
+    font-size: 11px;
+  }
+  .cell {
+    padding: 4px;
+  }
+  .chip {
+    gap: 4px;
+  }
+}
+@media (max-width: 980px) {
+  .layout {
+    display: block;
+  }
+  aside {
+    grid-template-columns: repeat(auto-fit, minmax(258px, 1fr));
+    margin-top: 16px;
+  }
+  .cards {
+    gap: 10px;
+  }
+  .cards article {
+    padding: 14px;
+  }
+  .budgetRing {
+    width: 32px;
+    height: 32px;
+  }
+  .cards article small {
+    font-size: 11px;
+  }
+}
+@media (max-width: 760px) {
+  .wrap {
+    width: 94%;
+  }
+  .head strong {
+    font-size: 19px;
+  }
+  .head strong svg {
+    width: 31px;
+    height: 31px;
+  }
+  .head > .flex {
+    gap: 6px;
+  }
+  .head > .flex button {
+    width: 34px;
+    height: 34px;
+    min-height: 34px;
+  }
+  .heading {
+    margin: 19px 0 15px;
+    gap: 4px;
+  }
+  .heading button {
+    padding: 9px;
+    font-size: 12px;
+    gap: 4px;
+  }
+  h1 {
+    font-size: 21px;
+  }
+  .heading small {
+    font-size: 11px;
+  }
+  .cards {
+    gap: 9px;
+    margin-bottom: 13px;
+  }
+  .cards article {
+    padding: 13px;
+    border-radius: 15px;
+  }
+  .cards article .flex {
+    font-size: 12px;
+    gap: 6px;
+  }
+  .cards article .flex svg {
+    width: 15px;
+    height: 15px;
+  }
+  .cards article strong {
+    font-size: 22px;
+    margin: 8px 0 2px;
+  }
+  .cards article small {
+    font-size: 10px;
+  }
+  .orbits {
+    width: 99px;
+    height: 99px;
+    right: -32px;
+    bottom: -10px;
+  }
+  .budgetRing {
+    width: 33px;
+    height: 33px;
+    right: 12px;
+  }
+  .tools {
+    padding: 11px 8px;
+  }
+  .tools h2 {
+    font-size: 15px;
+    margin-right: 3px;
+  }
+  .tools .flex > button[aria-label],
+  .tools button[title] {
+    padding: 4px;
+    border: none;
+  }
+  .tools select {
+    font-size: 12px;
+    padding-left: 7px;
+    padding-right: 23px;
+  }
+  .tools .flex {
+    gap: 0;
+  }
+  .tools button.today {
+    font-size: 11px;
+    padding: 4px 6px;
+  }
+  .grid > small {
+    font-size: 9px;
+    padding: 8px 0;
+  }
+  .cell {
+    min-height: 79px;
+    padding: 2px;
+  }
+  .chip {
+    padding: 3px 1px;
+    gap: 2px;
+    text-align: center;
+  }
+  .chipInfo {
+    font-size: 9px;
+    max-width: 100%;
+  }
+  .chipInfo > span {
+    display: none;
+  }
+  .chip .logo {
+    width: 18px;
+    height: 18px;
+    border-radius: 6px;
+  }
+  .chip .logo img,
+  .chip .logo svg {
+    width: 14px;
+    height: 14px;
+  }
+  .panel {
+    border-radius: 15px;
+  }
+  nav {
+    box-shadow: 0 -4px 24px #17193408;
+  }
+  nav .primary {
+    background: var(--accent);
+    box-shadow: 0 3px 10px #5543d743;
+  }
+  nav .active {
+    background: transparent;
+  }
+  footer {
+    padding: 12px 8px;
+    justify-content: center;
+    gap: 9px;
+  }
+  .dialog {
+    padding: 16px;
+  }
+  .dialog label input,
+  .dialog label select {
+    font-size: 16px;
+  }
+}
+@media (max-width: 380px) {
+  .tools {
+    flex-wrap: wrap;
+    justify-content: center;
+    padding: 6px;
+  }
+  .tools .flex {
+    gap: 3px;
+  }
+  .cards article {
+    padding: 10px;
+  }
+  .cards article strong {
+    font-size: 19px;
+  }
+  .heading h1 {
+    font-size: 18px;
+  }
+  .badge {
+    display: none;
+  }
+  .budgetRing {
+    width: 25px;
+    height: 25px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+aside .row > span:last-child {
+  display: flex;
+  align-items: flex-end;
+  flex-direction: column;
+}
+.cards article .weekBars i {
+  background: #e99537;
+}
+@media (min-width: 981px) and (max-width: 1090px) {
+  .chip .logo {
+    width: 18px;
+    height: 18px;
+  }
+  .chip .logo img,
+  .chip .logo svg {
+    width: 14px;
+    height: 14px;
+  }
+  .chip {
+    padding: 4px 2px;
+  }
+  .chipInfo {
+    font-size: 10px;
+  }
+}
+@media (min-width: 761px) {
+  .cards .totalCard .orbits {
+    bottom: -12px;
+  }
+}

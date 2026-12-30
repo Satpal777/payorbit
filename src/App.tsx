@@ -1,3 +1,9 @@
+import * as Dialog from "@radix-ui/react-dialog";
+import { animate } from "motion/mini";
+import { lazy, Suspense } from "react";
+import { Overview } from "./Overview";
+
+const Forecast = lazy(() => import("./Forecast"));
 import { useState as state, useEffect, useRef, type ReactNode } from "react";
 import {
   CalendarDays,
@@ -8,15 +14,11 @@ import {
   ChevronRight,
   ChevronDown,
   Plus,
-  Search,
   Eye,
   EyeOff,
   SlidersHorizontal,
   X,
-  RefreshCw,
-  Clock3,
   Wallet,
-  Target,
   Sparkles,
   ArrowUpRight,
   BellRing,
@@ -85,6 +87,20 @@ export default function App({
     [status, which] = state(""),
     [currency, unit] = state("INR"),
     [filters, toggle] = state(false);
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (
+      !panel.current ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    )
+      return;
+    const animation = animate(
+      panel.current,
+      { opacity: [0.8, 1], transform: ["translateY(4px)", "translateY(0px)"] },
+      { duration: 0.18 },
+    );
+    return () => animation.cancel();
+  }, [tab, view]);
   const [draft, edit] = state(blank()),
     [selected, pick] = state<Cycle>(),
     [batch, stage] = state<Payment[]>([]),
@@ -116,13 +132,6 @@ export default function App({
     const id = setInterval(() => tick(now()), 30000);
     return () => clearInterval(id);
   }, []);
-  useEffect(() => {
-    const escape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") dismiss();
-    };
-    document.addEventListener("keydown", escape);
-    return () => document.removeEventListener("keydown", escape);
-  }, [modal, busy, batch.length]);
   useEffect(() => {
     const id = setTimeout(() => say(""), 3800);
     return () => clearTimeout(id);
@@ -164,8 +173,7 @@ export default function App({
     (c) => c.open,
   );
   const alerts = reminders(items, today);
-  const spend = total(current),
-    progress = Math.round((100 * spend) / budget);
+  const spend = total(current);
   const existing = items.some((p) => p.id === draft.id);
   function open(p: Payment, c?: Cycle) {
     if (hidden) {
@@ -297,7 +305,7 @@ export default function App({
         <div key={k} className="bar">
           <b>{k}</b>
           <span>{money(n)}</span>
-          <progress max={spend || 1} value={n} />
+          {!hidden && <progress max={spend || 1} value={n} />}
         </div>
       ));
   }
@@ -306,6 +314,7 @@ export default function App({
     return (
       <button
         key={name}
+        aria-current={tab === i ? "page" : undefined}
         className={tab === i ? "active" : ""}
         onClick={() => show(i)}
       >
@@ -339,7 +348,11 @@ export default function App({
                 Demo · resets
               </small>
             )}
-            <button title="Privacy mode" onClick={() => hide(!hidden)}>
+            <button
+              aria-pressed={hidden}
+              title="Privacy mode"
+              onClick={() => hide(!hidden)}
+            >
               {hidden ? <EyeOff /> : <Eye />}
             </button>
             <button
@@ -386,60 +399,20 @@ export default function App({
         {!modal && error && <p className="red">{error}</p>}
         {tab !== 3 && (
           <>
-            <div className="cards">
-              {[
-                [
-                  "Monthly total",
-                  money(spend),
-                  current.filter((c) => c.p.currency === currency).length +
-                    " payments · " +
-                    fmt(start, { month: "long" }),
-                  Wallet,
-                ],
-                [
-                  "Upcoming",
-                  money(total(future.filter((c) => c.date < day(today, 7)))),
-                  "Next 7 days",
-                  Clock3,
-                ],
-                [
-                  "Autopay",
-                  money(total(current.filter((c) => c.p.auto))),
-                  current.filter((c) => c.p.auto && c.p.currency === currency)
-                    .length + " scheduled cycles",
-                  RefreshCw,
-                ],
-                [
-                  currency === "INR" ? "Monthly budget" : "Annual recurring",
-                  currency === "INR"
-                    ? hidden
-                      ? "•••"
-                      : progress + "%"
-                    : money(total(currentYear.filter((c) => !once(c.p)))),
-                  currency === "INR" ? "of " + money(budget) : currency,
-                  Target,
-                ],
-              ].map(([title, value, sub, Icon], i) => {
-                const I = Icon as typeof Target;
-                return (
-                  <article key={i}>
-                    <div className="flex">
-                      <i>
-                        <I />
-                      </i>
-                      {String(title)}
-                    </div>
-                    <strong>{String(value)}</strong>
-                    <small>{String(sub)}</small>
-                    {i === 3 && currency === "INR" && !hidden && (
-                      <progress max="100" value={progress} />
-                    )}
-                  </article>
-                );
-              })}
-            </div>
+            <Overview
+              current={current}
+              future={future}
+              annual={currentYear}
+              spend={spend}
+              budget={budget}
+              currency={currency}
+              hidden={hidden}
+              today={today}
+              label={fmt(start, { month: "long" })}
+              total={total}
+            />
             <div className="layout">
-              <section className="panel cal">
+              <section className="panel cal" ref={panel}>
                 <div className="tools">
                   <div className="flex">
                     <button aria-label="Previous" onClick={() => step(-1)}>
@@ -456,6 +429,19 @@ export default function App({
                     </button>
                   </div>
                   <div className="flex">
+                    {!tab && (
+                      <div className="viewSwitch">
+                        {views.map((v) => (
+                          <button
+                            key={v}
+                            aria-pressed={view === v}
+                            onClick={() => mode(v)}
+                          >
+                            {v}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     <button
                       title="Search and filters"
                       className={
@@ -470,6 +456,7 @@ export default function App({
                     {!tab && (
                       <label className="select">
                         <select
+                          aria-label="Calendar view"
                           value={view}
                           onChange={(e) => mode(e.target.value)}
                         >
@@ -544,34 +531,25 @@ export default function App({
                     <h2>Spending · {currency}</h2>
                     <p>{money(spend - prev)} vs last month</p>
                     <h3>Monthly trend & forecast</h3>
-                    <div className="trend">
-                      {range(12).map((i) => {
-                        const n = total(
-                          currentYear.filter(
-                            (c) => +c.date.slice(5, 7) === i + 1 && !once(c.p),
-                          ),
-                        );
-                        return (
-                          <button
-                            key={i}
-                            title={money(n)}
-                            onClick={() => go(month(year, i))}
-                          >
-                            <i
-                              style={{
-                                height: hidden
-                                  ? 5
-                                  : Math.max(
-                                      2,
-                                      (320 * n) / (total(currentYear) || 1),
-                                    ),
-                              }}
-                            />
-                            {fmt(month(year, i), { month: "narrow" })}
-                          </button>
-                        );
-                      })}
-                    </div>
+                    {hidden ? (
+                      <p>Amounts hidden</p>
+                    ) : (
+                      <Suspense fallback={<p>Loading forecast…</p>}>
+                        <Forecast
+                          money={money}
+                          select={(i) => go(month(year, i))}
+                          data={range(12).map((i) => ({
+                            month: fmt(month(year, i), { month: "short" }),
+                            amount: total(
+                              currentYear.filter(
+                                (c) =>
+                                  +c.date.slice(5, 7) === i + 1 && !once(c.p),
+                              ),
+                            ),
+                          }))}
+                        />
+                      </Suspense>
+                    )}
                     <p>
                       Annual recurring forecast ·{" "}
                       {money(total(currentYear.filter((c) => !once(c.p))))}
@@ -735,7 +713,10 @@ export default function App({
                               }}
                             >
                               <Logo {...c.p} />
-                              {money(c.p.amount, c.p.currency)}
+                              <span className="chipInfo">
+                                <span>{c.p.name}</span>
+                                {money(c.p.amount, c.p.currency)}
+                              </span>
                             </button>
                           ))}
                           {entries.length > (weekView ? 20 : 2) && (
@@ -939,459 +920,466 @@ export default function App({
           </section>
         )}
       </main>
-      {modal && (
-        <div
-          className="overlay"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) dismiss();
-          }}
-        >
-          <div role="dialog" aria-modal className="dialog">
-            <h2>
-              {modal === "review"
-                ? "Review drafts"
-                : modal === "adjust"
-                  ? "Edit draft"
-                  : modal === "edit"
-                    ? existing
-                      ? "Edit payment"
-                      : "Add payment"
-                    : modal === "day"
-                      ? fmt(date)
-                      : modal === "quick"
-                        ? api
-                          ? "AI assistant"
-                          : "Quick entry"
-                        : modal === "move"
-                          ? "Reschedule to " + fmt(move)
-                          : modal === "upcoming"
-                            ? "Upcoming · next 12 months"
-                            : "Balance checks"}
-              <button title="Close" onClick={dismiss}>
-                <X />
-              </button>
-            </h2>
-            {["quick", "review", "adjust"].includes(modal) && (
-              <div hidden={modal !== "quick"}>
-                <QuickEntry
-                  api={api}
-                  open={open}
-                  batch={batch}
-                  duplicate={repeated}
-                  append={(rows) => stage((prev) => prev.concat(rows))}
-                  replace={stage}
-                  clear={() => stage([])}
-                  review={(rows) => {
-                    stage(rows);
-                    warn("");
-                    pop("review");
-                  }}
-                />
-              </div>
-            )}
-            {modal === "review" && (
-              <>
-                <small>
-                  Check each amount and date. Tap a payment to edit it. Nothing
-                  has been saved yet.
-                </small>
-                {api && (
+      <Dialog.Root
+        open={!!modal}
+        onOpenChange={(open) => {
+          if (!open) dismiss();
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="overlay">
+            <Dialog.Content className="dialog" aria-describedby={undefined}>
+              <Dialog.Title>
+                {modal === "review"
+                  ? "Review drafts"
+                  : modal === "adjust"
+                    ? "Edit draft"
+                    : modal === "edit"
+                      ? existing
+                        ? "Edit payment"
+                        : "Add payment"
+                      : modal === "day"
+                        ? fmt(date)
+                        : modal === "quick"
+                          ? api
+                            ? "AI assistant"
+                            : "Quick entry"
+                          : modal === "move"
+                            ? "Reschedule to " + fmt(move)
+                            : modal === "upcoming"
+                              ? "Upcoming · next 12 months"
+                              : "Balance checks"}
+                <button aria-label="Close" title="Close" onClick={dismiss}>
+                  <X />
+                </button>
+              </Dialog.Title>
+              {["quick", "review", "adjust"].includes(modal) && (
+                <div hidden={modal !== "quick"}>
+                  <QuickEntry
+                    api={api}
+                    open={open}
+                    batch={batch}
+                    duplicate={repeated}
+                    append={(rows) => stage((prev) => prev.concat(rows))}
+                    replace={stage}
+                    clear={() => stage([])}
+                    review={(rows) => {
+                      stage(rows);
+                      warn("");
+                      pop("review");
+                    }}
+                  />
+                </div>
+              )}
+              {modal === "review" && (
+                <>
+                  <small>
+                    Check each amount and date. Tap a payment to edit it.
+                    Nothing has been saved yet.
+                  </small>
+                  {api && (
+                    <button
+                      className="outline wide"
+                      disabled={busy}
+                      onClick={() => {
+                        warn("");
+                        pop("quick");
+                      }}
+                    >
+                      Add more
+                    </button>
+                  )}
+                  {batch.map((p) => (
+                    <div key={p.id} className="draftRow">
+                      <button
+                        disabled={busy}
+                        className="row"
+                        onClick={() => {
+                          edit(p);
+                          pick(undefined);
+                          warn("");
+                          pop("adjust");
+                        }}
+                      >
+                        <Logo {...p} />
+                        <span>
+                          <b>{p.name}</b>
+                          <small>
+                            {p.date} ·{" "}
+                            {once(p)
+                              ? "One-time · Paid"
+                              : p.rate + (p.auto ? " · Autopay" : " · Manual")}
+                          </small>
+                          <small>
+                            {[p.category, p.method].filter(Boolean).join(" · ")}
+                          </small>
+                          {repeated(p) && (
+                            <small className="red">Possible duplicate</small>
+                          )}
+                        </span>
+                        <b>{money(p.amount, p.currency)}</b>
+                      </button>
+                      <button
+                        disabled={busy}
+                        title={"Remove " + p.name}
+                        onClick={() => {
+                          stage(batch.filter((b) => b !== p));
+                          if (batch.length === 1) pop("quick");
+                        }}
+                      >
+                        <X />
+                      </button>
+                    </div>
+                  ))}
                   <button
-                    className="outline wide"
+                    className="primary wide"
                     disabled={busy}
                     onClick={() => {
-                      warn("");
-                      pop("quick");
+                      if (
+                        batch.some(repeated) &&
+                        !confirm("Possible duplicates. Save all drafts anyway?")
+                      )
+                        return;
+                      save({ ...book, items: [...items, ...batch] });
                     }}
                   >
-                    Add more
+                    Save {batch.length}{" "}
+                    {batch.length === 1 ? "payment" : "payments"}
                   </button>
-                )}
-                {batch.map((p) => (
-                  <div key={p.id} className="draftRow">
-                    <button
-                      disabled={busy}
-                      className="row"
-                      onClick={() => {
-                        edit(p);
-                        pick(undefined);
-                        warn("");
-                        pop("adjust");
-                      }}
-                    >
-                      <Logo {...p} />
-                      <span>
-                        <b>{p.name}</b>
-                        <small>
-                          {p.date} ·{" "}
-                          {once(p)
-                            ? "One-time · Paid"
-                            : p.rate + (p.auto ? " · Autopay" : " · Manual")}
-                        </small>
-                        <small>
-                          {[p.category, p.method].filter(Boolean).join(" · ")}
-                        </small>
-                        {repeated(p) && (
-                          <small className="red">Possible duplicate</small>
-                        )}
-                      </span>
-                      <b>{money(p.amount, p.currency)}</b>
-                    </button>
-                    <button
-                      disabled={busy}
-                      title={"Remove " + p.name}
-                      onClick={() => {
-                        stage(batch.filter((b) => b !== p));
-                        if (batch.length === 1) pop("quick");
-                      }}
-                    >
-                      <X />
-                    </button>
-                  </div>
-                ))}
-                <button
-                  className="primary wide"
-                  disabled={busy}
-                  onClick={() => {
-                    if (
-                      batch.some(repeated) &&
-                      !confirm("Possible duplicates. Save all drafts anyway?")
-                    )
-                      return;
-                    save({ ...book, items: [...items, ...batch] });
-                  }}
-                >
-                  Save {batch.length}{" "}
-                  {batch.length === 1 ? "payment" : "payments"}
-                </button>
-                <button className="wide" disabled={busy} onClick={dismiss}>
-                  Discard drafts
-                </button>
-              </>
-            )}
-            {modal === "upcoming" && future.map((c) => row(c, true))}
-            {modal === "reminders" && (
-              <>
-                {alerts.map((c) => (
-                  <div key={c.key + c.p.id}>
-                    {row(c, true)}
-                    <button onClick={() => check(c)}>
-                      Checked — balance is ready
-                    </button>
-                  </div>
-                ))}
-                {!alerts.length && <p>All clear for the next three days.</p>}
-                {future
-                  .filter((c) => c.p.checked.includes(c.key))
-                  .map((c) => (
-                    <button key={c.p.id + c.key} onClick={() => check(c, true)}>
-                      Undo check · {c.p.name} · {fmt(c.date)}
-                    </button>
+                  <button className="wide" disabled={busy} onClick={dismiss}>
+                    Discard drafts
+                  </button>
+                </>
+              )}
+              {modal === "upcoming" && future.map((c) => row(c, true))}
+              {modal === "reminders" && (
+                <>
+                  {alerts.map((c) => (
+                    <div key={c.key + c.p.id}>
+                      {row(c, true)}
+                      <button onClick={() => check(c)}>
+                        Checked — balance is ready
+                      </button>
+                    </div>
                   ))}
-              </>
-            )}
-            {modal === "day" && (
-              <>
-                {visible(date, day(date, 1)).map((c) => row(c))}
-                <button onClick={() => add(date)}>+ Add payment</button>
-              </>
-            )}
-            {modal === "move" && selected && (
-              <>
-                <button
-                  onClick={() =>
-                    upsert({
-                      ...selected.p,
-                      moves: { ...selected.p.moves, [selected.key]: move },
-                    })
-                  }
-                >
-                  This occurrence only
-                </button>
-                <button
-                  disabled={move < selected.key && move < today}
-                  onClick={() =>
-                    save({
-                      ...book,
-                      items: [
-                        ...items.filter((p) => p.id !== selected.p.id),
-                        { ...selected.p, until: selected.key },
-                        {
-                          ...selected.p,
-                          id: crypto.randomUUID(),
-                          date: move,
-                          rate:
-                            selected.p.rate === "Month-end"
-                              ? "Monthly"
-                              : selected.p.rate,
-                          checked: [],
-                          paid: [],
-                          moves: {},
-                        },
-                      ],
-                    })
-                  }
-                >
-                  This and future occurrences{" "}
-                  {selected.p.rate === "Month-end" ? "(switch to monthly)" : ""}
-                </button>
-              </>
-            )}
-            {(modal === "edit" || modal === "adjust") && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (modal === "adjust") {
-                    const p = {
-                      ...draft,
-                      auto: !once(draft) && draft.auto,
-                      date:
-                        draft.rate === "Month-end"
-                          ? month(draft.date, 0, true)
-                          : draft.date,
-                    };
-                    try {
-                      validate({ items: [p], budget });
-                    } catch (e) {
-                      warn((e as Error).message);
+                  {!alerts.length && <p>All clear for the next three days.</p>}
+                  {future
+                    .filter((c) => c.p.checked.includes(c.key))
+                    .map((c) => (
+                      <button
+                        key={c.p.id + c.key}
+                        onClick={() => check(c, true)}
+                      >
+                        Undo check · {c.p.name} · {fmt(c.date)}
+                      </button>
+                    ))}
+                </>
+              )}
+              {modal === "day" && (
+                <>
+                  {visible(date, day(date, 1)).map((c) => row(c))}
+                  <button onClick={() => add(date)}>+ Add payment</button>
+                </>
+              )}
+              {modal === "move" && selected && (
+                <>
+                  <button
+                    onClick={() =>
+                      upsert({
+                        ...selected.p,
+                        moves: { ...selected.p.moves, [selected.key]: move },
+                      })
+                    }
+                  >
+                    This occurrence only
+                  </button>
+                  <button
+                    disabled={move < selected.key && move < today}
+                    onClick={() =>
+                      save({
+                        ...book,
+                        items: [
+                          ...items.filter((p) => p.id !== selected.p.id),
+                          { ...selected.p, until: selected.key },
+                          {
+                            ...selected.p,
+                            id: crypto.randomUUID(),
+                            date: move,
+                            rate:
+                              selected.p.rate === "Month-end"
+                                ? "Monthly"
+                                : selected.p.rate,
+                            checked: [],
+                            paid: [],
+                            moves: {},
+                          },
+                        ],
+                      })
+                    }
+                  >
+                    This and future occurrences{" "}
+                    {selected.p.rate === "Month-end"
+                      ? "(switch to monthly)"
+                      : ""}
+                  </button>
+                </>
+              )}
+              {(modal === "edit" || modal === "adjust") && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (modal === "adjust") {
+                      const p = {
+                        ...draft,
+                        auto: !once(draft) && draft.auto,
+                        date:
+                          draft.rate === "Month-end"
+                            ? month(draft.date, 0, true)
+                            : draft.date,
+                      };
+                      try {
+                        validate({ items: [p], budget });
+                      } catch (e) {
+                        warn((e as Error).message);
+                        return;
+                      }
+                      stage(batch.map((b) => (b.id === p.id ? p : b)));
+                      warn("");
+                      pop("review");
                       return;
                     }
-                    stage(batch.map((b) => (b.id === p.id ? p : b)));
-                    warn("");
-                    pop("review");
-                    return;
-                  }
-                  upsert(draft, true);
-                }}
-              >
-                <div className="preview row">
-                  <Logo {...draft} />
-                  <span>
-                    <b>{draft.name || "Payment preview"}</b>
-                    <small>
-                      {selected?.status ||
-                        (once(draft) ? "One-time · Paid" : draft.rate)}
-                    </small>
-                  </span>
-                  {money(draft.amount, draft.currency)}
-                </div>
-                {selected && (
-                  <div className="flex">
-                    <small>{fmt(selected.date)}</small>
-                    {!selected.p.auto &&
-                      !once(selected.p) &&
-                      selected.status !== "Paid" && (
-                        <button
-                          type="button"
-                          className="active"
-                          onClick={() =>
-                            upsert({
-                              ...selected.p,
-                              paid: selected.p.paid.concat(selected.key),
-                            })
-                          }
-                        >
-                          Mark paid
-                        </button>
-                      )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const s = prompt("Move to YYYY-MM-DD", selected.date);
-                        if (s) reschedule(selected, s);
-                      }}
-                    >
-                      Move
-                    </button>
+                    upsert(draft, true);
+                  }}
+                >
+                  <div className="preview row">
+                    <Logo {...draft} />
+                    <span>
+                      <b>{draft.name || "Payment preview"}</b>
+                      <small>
+                        {selected?.status ||
+                          (once(draft) ? "One-time · Paid" : draft.rate)}
+                      </small>
+                    </span>
+                    {money(draft.amount, draft.currency)}
                   </div>
-                )}
-                <label>
-                  Name
-                  <input
-                    required
-                    maxLength={80}
-                    value={draft.name}
-                    placeholder="e.g. Apple Music"
-                    onChange={(e) => change({ name: e.target.value })}
-                  />
-                </label>
-                <div className="pair">
+                  {selected && (
+                    <div className="flex">
+                      <small>{fmt(selected.date)}</small>
+                      {!selected.p.auto &&
+                        !once(selected.p) &&
+                        selected.status !== "Paid" && (
+                          <button
+                            type="button"
+                            className="active"
+                            onClick={() =>
+                              upsert({
+                                ...selected.p,
+                                paid: selected.p.paid.concat(selected.key),
+                              })
+                            }
+                          >
+                            Mark paid
+                          </button>
+                        )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const s = prompt("Move to YYYY-MM-DD", selected.date);
+                          if (s) reschedule(selected, s);
+                        }}
+                      >
+                        Move
+                      </button>
+                    </div>
+                  )}
                   <label>
-                    Amount
+                    Name
                     <input
                       required
-                      type="number"
-                      min=".01"
-                      step=".01"
-                      defaultValue={draft.amount / 100 || ""}
-                      onChange={(e) =>
-                        change({ amount: Math.round(+e.target.value * 100) })
-                      }
+                      maxLength={80}
+                      value={draft.name}
+                      placeholder="e.g. Apple Music"
+                      onChange={(e) => change({ name: e.target.value })}
                     />
                   </label>
+                  <div className="pair">
+                    <label>
+                      Amount
+                      <input
+                        required
+                        type="number"
+                        min=".01"
+                        step=".01"
+                        defaultValue={draft.amount / 100 || ""}
+                        onChange={(e) =>
+                          change({ amount: Math.round(+e.target.value * 100) })
+                        }
+                      />
+                    </label>
+                    <label>
+                      Currency
+                      <select
+                        value={draft.currency}
+                        onChange={(e) => change({ currency: e.target.value })}
+                      >
+                        {["INR", "USD", "GBP", "EUR"].map((c) => (
+                          <option key={c}>{c}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      {once(draft) ? "Date" : "First payment"}
+                      <input
+                        required
+                        type="date"
+                        value={draft.date}
+                        onChange={(e) => change({ date: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Repeat
+                      <select
+                        value={draft.rate}
+                        onChange={(e) => change({ rate: e.target.value })}
+                      >
+                        {rates.map((r) => (
+                          <option key={r}>{r}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Category
+                      <select
+                        value={draft.category}
+                        onChange={(e) => change({ category: e.target.value })}
+                      >
+                        {categories.map((r) => (
+                          <option key={r}>{r}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Payment method
+                      <input
+                        placeholder="Label only"
+                        value={draft.method}
+                        onChange={(e) => change({ method: e.target.value })}
+                      />
+                    </label>
+                  </div>
                   <label>
-                    Currency
-                    <select
-                      value={draft.currency}
-                      onChange={(e) => change({ currency: e.target.value })}
-                    >
-                      {["INR", "USD", "GBP", "EUR"].map((c) => (
-                        <option key={c}>{c}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    {once(draft) ? "Date" : "First payment"}
+                    Notes
                     <input
-                      required
-                      type="date"
-                      value={draft.date}
-                      onChange={(e) => change({ date: e.target.value })}
+                      value={draft.notes}
+                      onChange={(e) => change({ notes: e.target.value })}
+                      placeholder="Never enter card numbers, PINs or passwords"
                     />
                   </label>
-                  <label>
-                    Repeat
-                    <select
-                      value={draft.rate}
-                      onChange={(e) => change({ rate: e.target.value })}
-                    >
-                      {rates.map((r) => (
-                        <option key={r}>{r}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    Category
-                    <select
-                      value={draft.category}
-                      onChange={(e) => change({ category: e.target.value })}
-                    >
-                      {categories.map((r) => (
-                        <option key={r}>{r}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    Payment method
-                    <input
-                      placeholder="Label only"
-                      value={draft.method}
-                      onChange={(e) => change({ method: e.target.value })}
-                    />
-                  </label>
-                </div>
-                <label>
-                  Notes
-                  <input
-                    value={draft.notes}
-                    onChange={(e) => change({ notes: e.target.value })}
-                    placeholder="Never enter card numbers, PINs or passwords"
-                  />
-                </label>
-                {!once(draft) && (
+                  {!once(draft) && (
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={draft.auto}
+                        onChange={(e) => change({ auto: e.target.checked })}
+                      />{" "}
+                      Autopay
+                    </label>
+                  )}
                   <label>
                     <input
                       type="checkbox"
-                      checked={draft.auto}
-                      onChange={(e) => change({ auto: e.target.checked })}
+                      checked={draft.flag}
+                      onChange={(e) => change({ flag: e.target.checked })}
                     />{" "}
-                    Autopay
+                    Remind me — needs looking
                   </label>
-                )}
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={draft.flag}
-                    onChange={(e) => change({ flag: e.target.checked })}
-                  />{" "}
-                  Remind me — needs looking
-                </label>
-                <button className="primary wide" disabled={busy}>
-                  {modal === "adjust"
-                    ? "Update draft"
-                    : existing && !once(draft)
-                      ? "Save entire series"
-                      : "Save payment"}
-                </button>
-                {existing && (
-                  <div className="flex">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        open({
-                          ...draft,
-                          id: crypto.randomUUID(),
-                          state: "Active",
-                          checked: [],
-                          paid: [],
-                          moves: {},
-                          until: undefined,
-                        })
-                      }
-                    >
-                      Duplicate
-                    </button>
-                    {!once(draft) && draft.state !== "Cancelled" && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            upsert({
-                              ...draft,
-                              ...(draft.state === "Active"
-                                ? { state: "Paused", paused: today }
-                                : {
-                                    state: "Active",
-                                    paused: undefined,
-                                    pauses: [
-                                      ...(draft.pauses || []),
-                                      [draft.paused || today, today],
-                                    ],
-                                  }),
-                            })
-                          }
-                        >
-                          {draft.state === "Active" ? "Pause" : "Resume"}
-                        </button>
+                  <button className="primary wide" disabled={busy}>
+                    {modal === "adjust"
+                      ? "Update draft"
+                      : existing && !once(draft)
+                        ? "Save entire series"
+                        : "Save payment"}
+                  </button>
+                  {existing && (
+                    <div className="flex">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          open({
+                            ...draft,
+                            id: crypto.randomUUID(),
+                            state: "Active",
+                            checked: [],
+                            paid: [],
+                            moves: {},
+                            until: undefined,
+                          })
+                        }
+                      >
+                        Duplicate
+                      </button>
+                      {!once(draft) && draft.state !== "Cancelled" && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              upsert({
+                                ...draft,
+                                ...(draft.state === "Active"
+                                  ? { state: "Paused", paused: today }
+                                  : {
+                                      state: "Active",
+                                      paused: undefined,
+                                      pauses: [
+                                        ...(draft.pauses || []),
+                                        [draft.paused || today, today],
+                                      ],
+                                    }),
+                              })
+                            }
+                          >
+                            {draft.state === "Active" ? "Pause" : "Resume"}
+                          </button>
+                          <button
+                            type="button"
+                            className="red"
+                            onClick={() => {
+                              if (confirm("Stop future cycles?"))
+                                upsert({
+                                  ...draft,
+                                  state: "Cancelled",
+                                  until: today,
+                                });
+                            }}
+                          >
+                            Cancel plan
+                          </button>
+                        </>
+                      )}
+                      {once(draft) && (
                         <button
                           type="button"
                           className="red"
                           onClick={() => {
-                            if (confirm("Stop future cycles?"))
-                              upsert({
-                                ...draft,
-                                state: "Cancelled",
-                                until: today,
+                            if (confirm("Delete this expense?"))
+                              save({
+                                ...book,
+                                items: items.filter((p) => p.id !== draft.id),
                               });
                           }}
                         >
-                          Cancel plan
+                          Delete
                         </button>
-                      </>
-                    )}
-                    {once(draft) && (
-                      <button
-                        type="button"
-                        className="red"
-                        onClick={() => {
-                          if (confirm("Delete this expense?"))
-                            save({
-                              ...book,
-                              items: items.filter((p) => p.id !== draft.id),
-                            });
-                        }}
-                      >
-                        Delete
-                      </button>
-                    )}
-                  </div>
-                )}
-              </form>
-            )}
-            {error && <p className="red">{error}</p>}
-          </div>
-        </div>
-      )}
+                      )}
+                    </div>
+                  )}
+                </form>
+              )}
+              {error && <p className="red">{error}</p>}
+            </Dialog.Content>
+          </Dialog.Overlay>
+        </Dialog.Portal>
+      </Dialog.Root>
       {notice && <div className="toast">{notice}</div>}
     </>
   );
