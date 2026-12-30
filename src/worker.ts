@@ -2,7 +2,7 @@ import { candidate, converse, sanitize } from "./assistant.ts";
 import { checkDescription, extract, DraftFormatError } from "./ai.ts";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { verifyToken } from "@clerk/backend";
+import { createClerkClient, verifyToken } from "@clerk/backend";
 import {
   buildPushPayload,
   type PushSubscription,
@@ -62,7 +62,38 @@ async function read<T>(env: Env, id: string) {
   );
   return { data: JSON.parse(new TextDecoder().decode(plain)) as T, rev: r.rev };
 }
-const app = new Hono<{ Bindings: Env }>();
+// Keep the original owner keys and authenticated encryption context intact.
+function scope(env: Env, user: string) {
+  if (!/^user_[a-zA-Z0-9]+$/.test(user)) throw Error("Invalid account");
+  return user === env.OWNER_ID ? "" : user + ":";
+}
+async function approved(env: Env, user: string) {
+  if (user === env.OWNER_ID) return true;
+  try {
+    const clerk = createClerkClient({ secretKey: env.CLERK_SECRET_KEY });
+    const account = await clerk.users.getUser(user);
+    const email = account.primaryEmailAddress;
+    if (
+      account.id !== user ||
+      account.banned ||
+      account.locked ||
+      email?.verification?.status !== "verified"
+    )
+      return false;
+    const entries = await clerk.waitlistEntries.list({
+      query: email.emailAddress,
+      status: "completed",
+    });
+    return entries.data.some(
+      (e) =>
+        e.status === "completed" &&
+        e.emailAddress.toLowerCase() === email.emailAddress.toLowerCase(),
+    );
+  } catch {
+    return false;
+  }
+}
+const app = new Hono<{ Bindings: Env; Variables: { prefix: string } }>();
 app.onError((_, c) => c.text("Request failed", 500));
 app.use("/api/*", async (c, next) => {
   c.header("Cache-Control", "private, no-store");
@@ -81,13 +112,10 @@ app.use("/api/*", async (c, next) => {
     secretKey: CLERK_SECRET_KEY,
     authorizedParties: [APP_ORIGIN],
   }).catch(() => null);
-  if (
-    !payload ||
-    payload.sub !== OWNER_ID ||
-    payload.azp !== APP_ORIGIN ||
-    !payload.sid
-  )
+  if (!payload || !payload.sub || payload.azp !== APP_ORIGIN || !payload.sid)
     return c.text("Denied", 403);
+  if (!(await approved(c.env, payload.sub))) return c.text("Denied", 403);
+  c.set("prefix", scope(c.env, payload.sub));
   await next();
 });
 app.use("/api/*", bodyLimit({ maxSize: 400000 }));
@@ -103,7 +131,9 @@ app.post("/api/drafts", bodyLimit({ maxSize: 4096 }), async (c) => {
     return c.text("Check the description", 400);
   }
   try {
-    if (!(await c.env.AI_LIMIT.limit({ key: "owner" })).success)
+    if (
+      !(await c.env.AI_LIMIT.limit({ key: c.get("prefix") || "owner" })).success
+    )
       return c.text("Try again later", 429);
   } catch {
     return c.text("Request limiter unavailable", 500);
@@ -137,7 +167,9 @@ app.post("/api/assist", bodyLimit({ maxSize: 24000 }), async (c) => {
     return c.text("Remove sensitive details and check the message", 400);
   }
   try {
-    if (!(await c.env.AI_LIMIT.limit({ key: "owner" })).success)
+    if (
+      !(await c.env.AI_LIMIT.limit({ key: c.get("prefix") || "owner" })).success
+    )
       return c.text("Try again later", 429);
   } catch {
     return c.text("Request limiter unavailable", 500);
@@ -150,7 +182,7 @@ app.post("/api/assist", bodyLimit({ maxSize: 24000 }), async (c) => {
   }
 });
 app.get("/api/book", async (c) => {
-  const r = await read<Book>(c.env, "book");
+  const r = await read<Book>(c.env, c.get("prefix") + "book");
   return c.json({
     rev: r?.rev ?? 0,
     book: r?.data ?? { items: [], budget: 5000000 },
@@ -163,15 +195,17 @@ app.post("/api/book", async (c) => {
   } catch {
     return c.text("Invalid input", 400);
   }
-  const data = await seal(c.env, "book", book);
+  const id = c.get("prefix") + "book";
+  const data = await seal(c.env, id, book);
   const stmt =
     rev === 0
-      ? c.env.DB.prepare(
-          "INSERT OR IGNORE INTO vault VALUES ('book',?,1)",
-        ).bind(data)
+      ? c.env.DB.prepare("INSERT OR IGNORE INTO vault VALUES (?,?,1)").bind(
+          id,
+          data,
+        )
       : c.env.DB.prepare(
-          "UPDATE vault SET data=?, rev=rev+1 WHERE id='book' AND rev=?",
-        ).bind(data, rev);
+          "UPDATE vault SET data=?, rev=rev+1 WHERE id=? AND rev=?",
+        ).bind(data, id, rev);
   if (!(await stmt.run()).meta.changes) return c.text("Conflict", 409);
   return c.json({ rev: rev + 1 });
 });
@@ -190,16 +224,20 @@ app.post("/api/push", async (c) => {
     !sub.keys.p256dh
   )
     return c.text("Unsupported push service", 400);
-  await c.env.DB.prepare("INSERT OR REPLACE INTO vault VALUES ('push',?,1)")
-    .bind(await seal(c.env, "push", sub))
+  const id = c.get("prefix") + "push";
+  await c.env.DB.prepare("INSERT OR REPLACE INTO vault VALUES (?,?,1)")
+    .bind(id, await seal(c.env, id, sub))
     .run();
   return c.json({ ok: true });
 });
-async function deliver(env: Env, date: string) {
-  if (date !== now()) return;
-  const sub = await read<PushSubscription>(env, "push");
+async function deliver(env: Env, message: string) {
+  const [date, user = env.OWNER_ID] = message.split("|");
+  if (date !== now() || !(await approved(env, user))) return;
+  const prefix = scope(env, user);
+  const deliveryKey = prefix + date;
+  const sub = await read<PushSubscription>(env, prefix + "push");
   if (!sub) return;
-  const items = (await read<Book>(env, "book"))?.data.items ?? [];
+  const items = (await read<Book>(env, prefix + "book"))?.data.items ?? [];
   const due = reminders(items, date);
   if (!due.length) return;
   const body =
@@ -222,7 +260,7 @@ async function deliver(env: Env, date: string) {
   const claimed = await env.DB.prepare(
     "INSERT INTO delivery(day,claimed) VALUES (?,unixepoch()) ON CONFLICT(day) DO UPDATE SET claimed=unixepoch() WHERE sent=0 AND claimed<unixepoch()-120",
   )
-    .bind(date)
+    .bind(deliveryKey)
     .run();
   if (!claimed.meta.changes) return;
   let response;
@@ -235,18 +273,27 @@ async function deliver(env: Env, date: string) {
     if (!response.ok) throw Error("Push rejected");
   } catch {
     await env.DB.prepare("DELETE FROM delivery WHERE day=? AND sent=0")
-      .bind(date)
+      .bind(deliveryKey)
       .run();
     throw Error("Push error");
   }
   await env.DB.prepare("UPDATE delivery SET sent=1 WHERE day=?")
-    .bind(date)
+    .bind(deliveryKey)
     .run();
 }
 export default {
   fetch: app.fetch,
   async scheduled(_: ScheduledController, env: Env) {
-    await env.PUSH.send(now());
+    const date = now();
+    await env.PUSH.send(date);
+    const { results } = await env.DB.prepare(
+      "SELECT id FROM vault WHERE id LIKE '%:push'",
+    ).all<{ id: string }>();
+    for (const { id } of results) {
+      const user = id.slice(0, -5);
+      if (/^user_[a-zA-Z0-9]+$/.test(user))
+        await env.PUSH.send(date + "|" + user);
+    }
   },
   async queue(batch: MessageBatch<string>, env: Env) {
     for (const msg of batch.messages) {

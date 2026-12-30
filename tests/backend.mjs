@@ -37,28 +37,71 @@ test("authorized read/write, encrypted at rest, conflict, wrong user denied", as
     VAULT_KEY: randomBytes(32).toString("base64"),
   };
   const time = Math.floor(Date.now() / 1000);
-  const data = [
-    { cat: "cl_B7d4PD111AAA", alg: "RS256", kid: "local", typ: "JWT" },
-    {
-      sub: env.OWNER_ID,
-      azp: origin,
-      sid: "test",
-      iss: "https://test.clerk.accounts.dev",
-      iat: time,
-      nbf: time - 5,
-      exp: time + 120,
-    },
-  ]
-    .map((x) => Buffer.from(JSON.stringify(x)).toString("base64url"))
-    .join(".");
-  const jwt =
-    data +
-    "." +
-    sign("RSA-SHA256", Buffer.from(data), privateKey).toString("base64url");
+  function tokenFor(sub) {
+    const data = [
+      { cat: "cl_B7d4PD111AAA", alg: "RS256", kid: "local", typ: "JWT" },
+      {
+        sub,
+        azp: origin,
+        sid: "test",
+        iss: "https://test.clerk.accounts.dev",
+        iat: time,
+        nbf: time - 5,
+        exp: time + 120,
+      },
+    ]
+      .map((x) => Buffer.from(JSON.stringify(x)).toString("base64url"))
+      .join(".");
+    return (
+      data +
+      "." +
+      sign("RSA-SHA256", Buffer.from(data), privateKey).toString("base64url")
+    );
+  }
+  const jwt = tokenFor(env.OWNER_ID);
   let lookup;
+  let status = "pending",
+    verified = true,
+    banned = false;
+
   t.mock.method(globalThis, "fetch", async (input, init) => {
     const request = new Request(input, init);
     lookup = [request.url, request.headers.get("authorization")];
+    const url = new URL(request.url);
+    if (url.pathname.includes("/users/")) {
+      const id = url.pathname.split("/").at(-1);
+      return Response.json({
+        object: "user",
+        phone_numbers: [],
+        external_accounts: [],
+        web3_wallets: [],
+        saml_accounts: [],
+        enterprise_accounts: [],
+        passkeys: [],
+        id,
+        banned,
+        locked: false,
+        primary_email_address_id: "em_test",
+        email_addresses: [
+          {
+            object: "email_address",
+            linked_to: [],
+            id: "em_test",
+            email_address: id + "@example.com",
+            verification: { status: verified ? "verified" : "unverified" },
+          },
+        ],
+      });
+    }
+    if (url.pathname.includes("waitlist")) {
+      const email_address = url.searchParams.get("query");
+      return Response.json({
+        data: [
+          { object: "waitlist_entry", id: "wl_test", status, email_address },
+        ],
+        total_count: 1,
+      });
+    }
     return Response.json({
       keys: [
         {
@@ -227,4 +270,45 @@ test("authorized read/write, encrypted at rest, conflict, wrong user denied", as
   );
   assert.equal(reply.status, 200);
   assert.equal((await reply.json()).items[0].date, "");
+
+  await t.test(
+    "only completed and verified friends receive an isolated vault",
+    async () => {
+      const user = tokenFor("user_friend"),
+        other = tokenFor("user_second");
+      const access = (body) => worker.fetch(req(user, body), env);
+      for (status of ["pending", "invited", "rejected"])
+        assert.equal((await access()).status, 403);
+      status = "completed";
+      verified = false;
+      assert.equal((await access()).status, 403);
+      verified = true;
+      const initial = await access();
+      assert.equal(initial.status, 200);
+      assert.deepEqual((await initial.json()).book.items, []);
+      const mine = {
+        budget: 6000,
+        items: [{ ...blank(), amount: 800, name: "ExampleFriend" }],
+      };
+      assert.equal(
+        (await access({ book: mine, rev: 0, owner: env.OWNER_ID })).status,
+        200,
+      );
+      assert.deepEqual((await (await access()).json()).book, mine);
+      assert.deepEqual(
+        (await (await worker.fetch(req(jwt), env)).json()).book,
+        book,
+      );
+      assert.deepEqual(
+        (await (await worker.fetch(req(other), env)).json()).book.items,
+        [],
+      );
+      assert.equal((await access({ book: mine, rev: 1 })).status, 200);
+      banned = true;
+      assert.equal((await access()).status, 403);
+      banned = false;
+      status = "rejected";
+      assert.equal((await access()).status, 403);
+    },
+  );
 });

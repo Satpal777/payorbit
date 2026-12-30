@@ -1,0 +1,362 @@
+.inviteShell {
+  --ink: #17152d;
+  --violet: #5840e8;
+  min-height: 100svh;
+  background: #faf9f6;
+  color: var(--ink);
+  display: flex;
+  flex-direction: column;
+  padding: 0 max(6vw, 22px);
+  overflow: hidden;
+}
+.inviteHead,
+.inviteMain {
+  width: min(100%, 1260px);
+  margin-inline: auto;
+}
+.inviteHead,
+.inviteHead strong,
+.inviteHead span,
+.inviteField,
+.inviteAction small,
+.inviteDone,
+.floatTile {
+  display: flex;
+  align-items: center;
+}
+.inviteHead {
+  padding-top: max(28px, env(safe-area-inset-top));
+  justify-content: space-between;
+}
+.inviteHead strong {
+  font-size: 26px;
+  font-weight: 770;
+  letter-spacing: -1.4px;
+  gap: 10px;
+}
+.inviteHead strong svg {
+  color: var(--violet);
+  width: 38px;
+  height: 38px;
+  stroke-width: 2.4;
+}
+.inviteHead span {
+  border: 1px solid #dedce5;
+  background: white;
+  border-radius: 24px;
+  padding: 9px 14px;
+  gap: 8px;
+  font-weight: 550;
+  font-size: 13px;
+}
+.inviteHead i {
+  border-radius: 50%;
+  background: #5742e7;
+  width: 7px;
+  height: 7px;
+}
+.inviteMain {
+  display: grid;
+  grid-template-columns: 48% 52%;
+  grid-template-rows: auto auto;
+  align-content: center;
+  flex: 1;
+  padding: 35px 0 9vh;
+}
+.inviteCopy {
+  align-self: end;
+  z-index: 1;
+}
+.inviteCopy h1 {
+  font-size: clamp(60px, 6.95vw, 101px);
+  font-weight: 680;
+  letter-spacing: -0.073em;
+  line-height: 1.01;
+  margin: 0;
+}
+.inviteCopy em {
+  color: var(--violet);
+  font-style: normal;
+}
+.inviteCopy p {
+  font-size: clamp(17px, 1.37vw, 20px);
+  line-height: 1.58;
+  color: #5a596e;
+  max-width: 23em;
+  margin: 26px 0 32px;
+  letter-spacing: -0.02em;
+  text-wrap: pretty;
+}
+.inviteAction {
+  width: min(100%, 505px);
+  z-index: 1;
+}
+.inviteField {
+  padding: 6px 6px 6px 17px;
+  border: 1px solid #dfdce8;
+  background: white;
+  border-radius: 18px;
+  gap: 9px;
+  box-shadow:
+    0 6px 26px #2b1d690a,
+    0 2px 5px #2b1d6906;
+}
+.inviteField:focus-within {
+  border-color: var(--violet);
+  box-shadow: 0 0 0 4px #5742e714;
+}
+.inviteField > svg {
+  color: #817e96;
+  width: 20px;
+  height: 20px;
+}
+.inviteField input {
+  font-size: 16px;
+  flex: 1;
+  background: transparent;
+  min-width: 0;
+  border: 0;
+  padding: 12px 0;
+  outline: none;
+}
+.inviteField button {
+  background: var(--violet);
+  color: white;
+  border-radius: 13px;
+  padding: 15px 19px;
+  font-weight: 600;
+  gap: 12px;
+  min-height: 50px;
+}
+.inviteField button:hover {
+  background: #432bc8;
+}
+.inviteAction small,
+.inviteAction p {
+  margin: 16px 0 0 3px;
+  gap: 7px;
+  font-size: 13px;
+  color: #706e83;
+}
+.inviteAction small svg {
+  width: 14px;
+  height: 14px;
+}
+.inviteAction [role="alert"] {
+  color: #a5273e;
+}
+.inviteDone {
+  gap: 14px;
+  border: 1px solid #cfc9f7;
+  padding: 18px;
+  border-radius: 19px;
+  background: #f0edff;
+}
+.inviteDone p {
+  margin: 5px 0 0;
+  line-height: 1.5;
+}
+.inviteDone > svg {
+  width: 38px;
+  height: 38px;
+  padding: 8px;
+  background: #5742e7;
+  color: white;
+  border-radius: 50%;
+}
+.planet {
+  position: relative;
+  grid-area: 1/2/3/3;
+  align-self: center;
+  aspect-ratio: 600/540;
+  container-type: inline-size;
+  pointer-events: none;
+}
+.planet .sky {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+  stroke-width: 1;
+}
+.floatTile {
+  position: absolute;
+  background: #fff;
+  justify-content: center;
+  box-shadow:
+    0 1.5cqw 3.5cqw #29166518,
+    0 0.3cqw 0.7cqw #2511550b,
+    inset 0 0 0 1px #21143a0a;
+  border-radius: 4cqw;
+  width: 13cqw;
+  height: 13cqw;
+  animation: levitate 6s ease-in-out infinite;
+}
+.floatTile img {
+  width: 7.8cqw;
+  height: 7.8cqw;
+}
+.tunes {
+  left: 13%;
+  top: 18%;
+  transform: rotate(-12deg);
+}
+.apple {
+  right: 13%;
+  top: 14%;
+  transform: rotate(10deg);
+  animation-delay: -2s;
+}
+.films {
+  bottom: 16%;
+  right: 24%;
+  transform: rotate(12deg);
+  animation-delay: -4s;
+}
+.due {
+  width: 36cqw;
+  height: 12cqw;
+  left: 8%;
+  bottom: 22%;
+  gap: 1.8cqw;
+  border-radius: 3cqw;
+  transform: rotate(-5deg);
+  animation-delay: -3s;
+}
+.due span {
+  padding: 1.8cqw;
+  background: #efedff;
+  border-radius: 2cqw;
+  display: flex;
+  color: var(--violet);
+}
+.due svg {
+  width: 4cqw;
+  height: 4cqw;
+}
+.due b,
+.due strong {
+  font-size: 2.55cqw;
+  letter-spacing: -0.04em;
+}
+.due strong {
+  margin-left: 1.6cqw;
+}
+.due div {
+  display: grid;
+}
+.due small {
+  font-size: 2.05cqw;
+}
+@keyframes levitate {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  50% {
+    translate: 0 -1.3cqw;
+  }
+}
+@media (max-width: 950px) {
+  .inviteShell {
+    padding-inline: 4vw;
+  }
+  .inviteField button {
+    padding-inline: 11px;
+    gap: 5px;
+  }
+  .inviteCopy h1 {
+    font-size: 6.95vw;
+  }
+}
+@media (max-width: 800px) {
+  .inviteShell {
+    padding-inline: 6vw;
+  }
+  .inviteHead {
+    padding-top: max(20px, env(safe-area-inset-top));
+    max-width: 480px;
+  }
+  .inviteHead strong {
+    font-size: 21px;
+    gap: 7px;
+  }
+  .inviteHead strong svg {
+    width: 30px;
+    height: 30px;
+  }
+  .inviteHead span {
+    font-size: 11px;
+    padding: 7px 11px;
+  }
+  .inviteMain {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    max-width: 480px;
+    padding: 22px 0 max(24px, env(safe-area-inset-bottom));
+  }
+  .inviteCopy {
+    text-align: center;
+    align-self: center;
+  }
+  .inviteCopy h1 {
+    font-size: clamp(42px, min(13.5vw, 7.5svh), 66px);
+  }
+  .inviteCopy p {
+    font-size: clamp(14px, 3.9vw, 17px);
+    margin: 14px auto 0;
+    line-height: 1.46;
+  }
+  .planet {
+    width: min(100%, 41svh);
+    margin: 0 auto;
+  }
+  .inviteField {
+    display: grid;
+    grid-template-columns: 22px minmax(0, 1fr);
+    padding: 0;
+    gap: 0 8px;
+    background: none;
+    border: none;
+    box-shadow: none;
+  }
+  .inviteField:focus-within {
+    box-shadow: none;
+  }
+  .inviteField > svg {
+    grid-area: 1/1;
+    z-index: 1;
+    margin-left: 16px;
+  }
+  .inviteField input {
+    grid-area: 1/1/2/3;
+    background: white;
+    border: 1px solid #dcdbe4;
+    border-radius: 14px;
+    padding: 16px 12px 16px 47px;
+    width: 100%;
+  }
+  .inviteField input:focus {
+    border-color: var(--violet);
+    box-shadow: 0 0 0 3px #5742e716;
+  }
+  .inviteField button {
+    grid-column: 1/3;
+    margin-top: 10px;
+    font-size: 16px;
+    gap: 10px;
+    min-height: 53px;
+  }
+  .inviteAction small {
+    justify-content: center;
+    font-size: 12px;
+    margin: 13px auto 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .floatTile {
+    animation: none;
+  }
+}
