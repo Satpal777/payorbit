@@ -23,7 +23,11 @@ After a successful PR run, the default-branch merge workflow accepts signed same
 3. Bookmark /sign-in for returning members. Verify invitation acceptance and sign-in with a test account on the production domain before sharing with friends. Invitations use Clerk's normal email flow.
 4. Check the test account starts empty. Add fictional records to each account and confirm they stay separate. Ban the test user in Clerk and verify access stops. Non-owner access requires a verified primary email with a completed waitlist entry and an available Clerk backend. Changing the primary address may remove access.
 
-The Worker scopes database keys, revisions, encrypted payload context, AI limits, push subscriptions and delivery claims by authenticated Clerk user ID. The owner retains the original database keys. Encryption uses a shared server-managed vault key, so this is not end-to-end encryption. Use separate browser profiles for different users on shared devices because push subscriptions belong to the browser.
+The Worker scopes database keys, revisions, encrypted payload context, AI limits, push subscriptions and delivery claims by authenticated Clerk user ID. The owner retains the original database keys. Each account uses a separate AES-256-GCM key derived with HKDF-SHA256 from the same server-managed VAULT_KEY. The Worker can decrypt records. This is not end-to-end encryption.
+
+Before deploying, back up D1 and securely retain the existing VAULT_KEY and OWNER_ID. No schema migration or new secret is required. Older books upgrade on read without changing the revision. Older Worker builds cannot read upgraded books. Use a compatible build for rollback.
+
+The dashboard closes after 15 inactive minutes and discards unsaved edits. This local screen lock relies on browser storage and does not revoke the server session. Sign out before handing over a device. Use separate browser profiles for different users on shared devices because push subscriptions belong to the browser.
 
 ## PayOrbit AI (beta)
 
@@ -35,7 +39,7 @@ AI results are constrained to draft fields, amounts are checked against numeric 
 
 ## Production verification
 
-Check anonymous denial, a different account, sign in and sign out, revision conflict, reload after saving, and recovery using synthetic data. Verify the deployed Cloudflare CPU budget. On iPhone install via Safari's Add to Home Screen, open the installed app, then enable push under Settings. Verify push with a test autopay. The most recent subscription replaces the previous device for that account. Notification previews may show names and amounts even when privacy mode is active. Disable OS previews for sensitive data.
+Check anonymous denial, a different account, sign in and sign out, revision conflict, reload after saving, and recovery using synthetic data. Verify the deployed Cloudflare CPU budget. On iPhone install via Safari's Add to Home Screen, open the installed app, then enable push under Settings. Verify push with a test autopay. The most recent subscription replaces the previous device for that account. Re-enable reminders once after upgrading. Legacy subscriptions are ignored. The database stores an endpoint hash linked to an account record ID for exclusive assignment. Subscription contents are encrypted. Changing accounts or signing out clears the local binding and attempts to unsubscribe. Disable reminders in Settings to remove the server registration. Previews are generic unless you explicitly enable names and amounts for 15 minutes. Already displayed notifications may remain visible in OS history. Disable OS previews on shared devices.
 
 Cron enqueues checks at 03:30, 03:35 and 03:45 UTC. A daily D1 claim suppresses duplicates after successful submission. Delivery depends on device and provider availability. Keep an independent reminder for critical bills until live delivery and failure recovery are verified.
 
@@ -44,5 +48,5 @@ Cron enqueues checks at 03:30, 03:35 and 03:45 UTC. A daily D1 claim suppresses 
 - Each account uses its own AES-GCM encrypted book and revision check. A second encrypted row holds push details. The API accepts up to 400,000 bytes per request. Split into indexed records before large imports or long-term use. Backup automation, key rotation, security review and live free-tier profiling remain open.
 - The offline demo parser handles one English entry at a time. There is no live MCP server or bank integration. Logo lookup uses local Simple Icons assets and aliases. Some names can mismatch. Review brand guidelines and both icon packages' licenses before distribution.
 - Amounts are integer minor units. Totals use the selected currency. The budget is INR. One-time records count in monthly analytics only. Edits to an entire series recalculate history. Use Move for a single date or a split. Changes across past periods are not immutable audit records.
-- The app blocks common credential labels and long numbers. It cannot identify every possible secret. Never enter credentials, PINs or card details. Privacy mode masks displayed amounts, not data in memory. No automatic session lock yet.
+- The app blocks common credential labels and long numbers. It cannot identify every possible secret. Never enter credentials, PINs or card details. Privacy mode masks displayed amounts, not data in memory.
 - Run `npm run demo` and then `CHROME=/path/to/chromium npm run smoke` on Linux for desktop and mobile-width Playwright checks. Tests use synthetic data and a temporary signing key. HTTP and D1 behaviour are simulated locally. A live Cloudflare deployment is a separate test.

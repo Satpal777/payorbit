@@ -1,3 +1,4 @@
+import { reconcile, useIdleLock } from "./privacy";
 import { createRoot } from "react-dom/client";
 import { useEffect, useState } from "react";
 import { Invite } from "./Invite";
@@ -27,7 +28,14 @@ else {
       }
 
       function Secure() {
-        const { isLoaded, isSignedIn, getToken, userId } = useAuth();
+        const { isLoaded, isSignedIn, getToken, userId, sessionId, signOut } =
+          useAuth();
+        const { ready, locked } = useIdleLock(isLoaded ? sessionId : undefined);
+        const [lockError, lockFail] = useState(false);
+        useEffect(() => {
+          if (isLoaded) void reconcile(userId ?? null).catch(() => {});
+        }, [isLoaded, userId]);
+
         const [data, set] = useState<{
             book: Book;
             rev: number;
@@ -35,6 +43,7 @@ else {
           } | null>(null),
           [error, fail] = useState(false);
         async function api(path: string, body?: unknown) {
+          if (!userId || !ready) throw Error("Session locked");
           const token = await getToken();
           if (!token && (path === "drafts" || path === "assist"))
             throw new DraftRequestError(401);
@@ -42,6 +51,7 @@ else {
           const r = await fetch("/api/" + path, {
             method: body ? "POST" : "GET",
             headers: {
+              "X-PayOrbit-Account": userId,
               Authorization: "Bearer " + token,
               "Content-Type": "application/json",
             },
@@ -64,11 +74,17 @@ else {
         useEffect(() => {
           set(null);
           fail(false);
-          if (userId)
+          let active = true;
+          if (userId && ready)
             api("book")
-              .then((d: any) => set({ ...d, owner: userId }))
-              .catch(() => fail(true));
-        }, [userId]);
+              .then((d: any) => active && set({ ...d, owner: userId }))
+              .catch(() => {
+                if (active) fail(true);
+              });
+          return () => {
+            active = false;
+          };
+        }, [userId, sessionId, ready]);
         if (!isLoaded) return null;
         if (!isSignedIn) {
           const path = location.pathname.replace(/\/+$/, "");
@@ -89,6 +105,29 @@ else {
             );
           return <RequestAccess />;
         }
+        if (locked)
+          return (
+            <main className="wrap">
+              <section className="panel pad">
+                <h1>PayOrbit locked</h1>
+                <p>Your calendar was closed after 15 minutes of inactivity.</p>
+                <button
+                  className="primary"
+                  onClick={() =>
+                    void signOut({ sessionId, redirectUrl: "/sign-in" }).catch(
+                      () => lockFail(true),
+                    )
+                  }
+                >
+                  Sign in again
+                </button>
+                {lockError && (
+                  <p role="alert">Check your connection and try again.</p>
+                )}
+              </section>
+            </main>
+          );
+        if (!ready) return null;
         if (!data || data.owner !== userId)
           return (
             <center>
@@ -100,7 +139,8 @@ else {
           );
         return (
           <App
-            key={userId}
+            key={sessionId}
+            owner={userId}
             initial={data.book}
             account={<UserButton />}
             api={api}
