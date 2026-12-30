@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { generateKeyPairSync, sign, randomBytes } from "node:crypto";
+import {
+  createCipheriv,
+  generateKeyPairSync,
+  sign,
+  randomBytes,
+} from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import worker from "../src/worker.ts";
@@ -24,6 +29,7 @@ test("authorized read/write, encrypted at rest, conflict, wrong user denied", as
   db.exec(readFileSync("migrations/0001.sql", "utf8"));
   const env = {
     DB: {
+      batch: async (statements) => statements.map((st) => st.run()),
       prepare: (sql) => ({
         bind: (...args) => ({
           run: () => ({ meta: db.prepare(sql).run(...args) }),
@@ -304,6 +310,73 @@ test("authorized read/write, encrypted at rest, conflict, wrong user denied", as
         [],
       );
       assert.equal((await access({ book: mine, rev: 1 })).status, 200);
+      const mismatch = req(user);
+      mismatch.headers.set("X-PayOrbit-Account", env.OWNER_ID);
+      assert.equal((await worker.fetch(mismatch, env)).status, 403);
+      const row = (id) =>
+        db.prepare("SELECT data FROM vault WHERE id=?").get(id)?.data;
+      const id = "user_friend:book";
+      assert(!Buffer.from(row(id)).includes("ExampleFriend"));
+      const iv = randomBytes(12);
+      const cipher = createCipheriv(
+        "aes-256-gcm",
+        Buffer.from(env.VAULT_KEY, "base64"),
+        iv,
+      );
+      cipher.setAAD(Buffer.from(env.OWNER_ID + "/" + id));
+      const old = Buffer.concat([
+        iv,
+        cipher.update(JSON.stringify(mine)),
+        cipher.final(),
+        cipher.getAuthTag(),
+      ]);
+      const replace = (data) =>
+        db.prepare("UPDATE vault SET data=? WHERE id=?").run(data, id);
+      replace(old);
+      const loaded = await (await access()).json();
+      assert.deepEqual(loaded.book, mine);
+      assert.equal(loaded.rev, 2);
+      const migrated = Buffer.from(row(id));
+      assert.equal(migrated.subarray(0, 10).toString(), "PayOrbit2:");
+      replace(row("book"));
+      assert.equal((await access()).status, 500);
+      replace(migrated);
+      assert.deepEqual((await (await access()).json()).book, mine);
+      const push = (tok, b) =>
+        worker.fetch(new Request(origin + "/api/push", req(tok, b)), env);
+      const sub = {
+        endpoint: "https://fcm.googleapis.com/example",
+        keys: { auth: "test", p256dh: "test" },
+      };
+      const first = await (
+        await push(jwt, { subscription: sub, details: true })
+      ).json();
+      assert(first.binding);
+      assert(!Buffer.from(row("push")).includes(sub.endpoint));
+      const second = await (await push(user, { subscription: sub })).json();
+      assert(second.binding && first.binding !== second.binding);
+      assert.equal(row("push"), undefined);
+      assert(row("user_friend:push"));
+      const slots = () =>
+        db
+          .prepare("SELECT data FROM vault WHERE id LIKE 'device:%'")
+          .all()
+          .map((r) => r.data);
+      assert.deepEqual(slots(), ["user_friend:push"]);
+      assert.equal(
+        (
+          await push(user, {
+            subscription: { ...sub, endpoint: sub.endpoint + "2" },
+          })
+        ).status,
+        200,
+      );
+      assert.deepEqual(slots(), ["user_friend:push"]);
+      assert.equal((await push(jwt, { disable: true })).status, 200);
+      assert(row("user_friend:push"));
+      assert.equal((await push(user, { disable: true })).status, 200);
+      assert.equal(row("user_friend:push"), undefined);
+      assert.deepEqual(slots(), []);
       banned = true;
       assert.equal((await access()).status, 403);
       banned = false;

@@ -22,13 +22,28 @@ interface Env {
   PUSH: Queue<string>;
 }
 const enc = new TextEncoder();
-function key(env: Env) {
+const version = enc.encode("PayOrbit2:");
+async function key(env: Env, id: string, legacy = false) {
   const bytes = Uint8Array.from(atob(env.VAULT_KEY), (x) => x.charCodeAt(0));
   if (bytes.length !== 32) throw Error("Vault locked");
-  return crypto.subtle.importKey("raw", bytes, "AES-GCM", false, [
-    "encrypt",
-    "decrypt",
+  if (legacy)
+    return crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["decrypt"]);
+  const master = await crypto.subtle.importKey("raw", bytes, "HKDF", false, [
+    "deriveKey",
   ]);
+  const account = id.includes(":") ? id.split(":")[0] : env.OWNER_ID;
+  return crypto.subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: version,
+      info: enc.encode("payorbit/account/" + account),
+    },
+    master,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
 }
 function params(env: Env, id: string, iv: Uint8Array<ArrayBuffer>) {
   return {
@@ -41,12 +56,13 @@ async function seal(env: Env, id: string, data: unknown) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const raw = await crypto.subtle.encrypt(
     params(env, id, iv),
-    await key(env),
+    await key(env, id),
     enc.encode(JSON.stringify(data)),
   );
-  const blob = new Uint8Array(12 + raw.byteLength);
-  blob.set(iv);
-  blob.set(new Uint8Array(raw), 12);
+  const blob = new Uint8Array(version.length + 12 + raw.byteLength);
+  blob.set(version);
+  blob.set(iv, version.length);
+  blob.set(new Uint8Array(raw), version.length + 12);
   return blob.buffer;
 }
 async function read<T>(env: Env, id: string) {
@@ -55,12 +71,23 @@ async function read<T>(env: Env, id: string) {
     .first<{ data: number[]; rev: number }>();
   if (!r) return null;
   const blob = new Uint8Array(r.data);
+  const modern = version.every((v, i) => blob[i] === v);
+  const offset = modern ? version.length : 0;
   const plain = await crypto.subtle.decrypt(
-    params(env, id, blob.slice(0, 12)),
-    await key(env),
-    blob.slice(12),
+    params(env, id, blob.slice(offset, offset + 12)),
+    await key(env, id, !modern),
+    blob.slice(offset + 12),
   );
-  return { data: JSON.parse(new TextDecoder().decode(plain)) as T, rev: r.rev };
+  const data = JSON.parse(new TextDecoder().decode(plain)) as T;
+  if (!modern && id.endsWith("book")) {
+    // Only upgrade the exact version we read. Never overwrite a concurrent save.
+    await env.DB.prepare(
+      "UPDATE vault SET data=? WHERE id=? AND rev=? AND data=?",
+    )
+      .bind(await seal(env, id, data), id, r.rev, blob.buffer)
+      .run();
+  }
+  return { data, rev: r.rev };
 }
 // Keep the original owner keys and authenticated encryption context intact.
 function scope(env: Env, user: string) {
@@ -115,6 +142,9 @@ app.use("/api/*", async (c, next) => {
   if (!payload || !payload.sub || payload.azp !== APP_ORIGIN || !payload.sid)
     return c.text("Denied", 403);
   if (!(await approved(c.env, payload.sub))) return c.text("Denied", 403);
+  const expected = c.req.header("X-PayOrbit-Account");
+  if (expected && expected !== payload.sub)
+    return c.text("Account changed", 403);
   c.set("prefix", scope(c.env, payload.sub));
   await next();
 });
@@ -209,12 +239,54 @@ app.post("/api/book", async (c) => {
   if (!(await stmt.run()).meta.changes) return c.text("Conflict", 409);
   return c.json({ rev: rev + 1 });
 });
+type Registration = {
+  subscription: PushSubscription;
+  binding: string;
+  previewUntil: number;
+};
+async function endpointKey(endpoint: string) {
+  const digest = await crypto.subtle.digest("SHA-256", enc.encode(endpoint));
+  return (
+    "device:" +
+    Array.from(new Uint8Array(digest), (v) =>
+      v.toString(16).padStart(2, "0"),
+    ).join("")
+  );
+}
 app.post("/api/push", async (c) => {
-  const sub = await c.req.json<PushSubscription>();
+  const body = await c.req.json<{
+    subscription?: PushSubscription;
+    details?: boolean;
+    disable?: boolean;
+  }>();
+  const id = c.get("prefix") + "push";
+  const db = c.env.DB;
+  const release = db
+    .prepare("DELETE FROM vault WHERE id LIKE 'device:%' AND data=?")
+    .bind(id);
+  if (body.disable === true) {
+    await db.batch([
+      release,
+      db.prepare("DELETE FROM vault WHERE id=?").bind(id),
+    ]);
+    return c.json({ ok: true });
+  }
+  const sub = body.subscription;
+  if (
+    !sub ||
+    typeof sub.endpoint !== "string" ||
+    sub.endpoint.length > 4096 ||
+    !URL.canParse(sub.endpoint)
+  )
+    return c.text("Invalid subscription", 400);
   const u = new URL(sub.endpoint);
   if (
     u.protocol !== "https:" ||
     u.port ||
+    u.username ||
+    u.password ||
+    u.hash ||
+    u.href !== sub.endpoint ||
     ![
       "web.push.apple.com",
       "fcm.googleapis.com",
@@ -224,33 +296,61 @@ app.post("/api/push", async (c) => {
     !sub.keys.p256dh
   )
     return c.text("Unsupported push service", 400);
-  const id = c.get("prefix") + "push";
-  await c.env.DB.prepare("INSERT OR REPLACE INTO vault VALUES (?,?,1)")
-    .bind(id, await seal(c.env, id, sub))
-    .run();
-  return c.json({ ok: true });
+  const slot = await endpointKey(u.href);
+  const binding = crypto.randomUUID();
+  const data = await seal(c.env, id, {
+    subscription: sub,
+    binding,
+    previewUntil: body.details === true ? Date.now() + 900000 : 0,
+  });
+  // D1 executes this batch transactionally. A device can point to just one user.
+  await db.batch([
+    release,
+    db
+      .prepare(
+        "DELETE FROM vault WHERE id=(SELECT data FROM vault WHERE id=?) AND (id='push' OR id LIKE '%:push')",
+      )
+      .bind(slot),
+    db.prepare("INSERT OR REPLACE INTO vault VALUES (?,?,1)").bind(slot, id),
+    db.prepare("INSERT OR REPLACE INTO vault VALUES (?,?,1)").bind(id, data),
+  ]);
+  return c.json({ binding });
 });
 async function deliver(env: Env, message: string) {
   const [date, user = env.OWNER_ID] = message.split("|");
   if (date !== now() || !(await approved(env, user))) return;
   const prefix = scope(env, user);
   const deliveryKey = prefix + date;
-  const sub = await read<PushSubscription>(env, prefix + "push");
-  if (!sub) return;
+  const id = prefix + "push";
+  const sub = await read<Registration>(env, id);
+  // Legacy registrations have no verified device assignment. Require re-enrollment.
+  if (!sub?.data.binding || !sub.data.subscription) return;
+  const { subscription, binding, previewUntil } = sub.data;
+  const details = Date.now() < previewUntil;
+  const slot = await endpointKey(subscription.endpoint);
+  const ownsDevice = async () =>
+    !!(await env.DB.prepare("SELECT 1 AS ok FROM vault WHERE id=? AND data=?")
+      .bind(slot, id)
+      .first());
+  if (!(await ownsDevice())) return;
   const items = (await read<Book>(env, prefix + "book"))?.data.items ?? [];
   const due = reminders(items, date);
   if (!due.length) return;
-  const body =
-    due
-      .map(
-        ({ p, date }) =>
-          p.name + " · " + p.currency + " " + p.amount / 100 + " · " + date,
-      )
-      .join("\n")
-      .slice(0, 900) + "\nCheck your balance and tap Checked in PayOrbit.";
+  const body = !details
+    ? "Check your balance in PayOrbit."
+    : due
+        .map(
+          ({ p, date }) =>
+            p.name + " · " + p.currency + " " + p.amount / 100 + " · " + date,
+        )
+        .join("\n")
+        .slice(0, 900) + "\nCheck your balance and tap Checked in PayOrbit.";
   const payload = await buildPushPayload(
-    { data: JSON.stringify({ date, body }), options: { ttl: 3600 } },
-    sub.data,
+    {
+      data: JSON.stringify({ date, body, binding, details }),
+      options: { ttl: 3600 },
+    },
+    subscription,
     {
       subject: env.VAPID_SUBJECT,
       publicKey: env.VAPID_PUBLIC_KEY,
@@ -265,7 +365,8 @@ async function deliver(env: Env, message: string) {
   if (!claimed.meta.changes) return;
   let response;
   try {
-    response = await fetch(sub.data.endpoint, {
+    if (!(await ownsDevice())) throw Error("Device changed");
+    response = await fetch(subscription.endpoint, {
       ...payload,
       redirect: "error",
       signal: AbortSignal.timeout(15000),

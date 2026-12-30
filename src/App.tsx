@@ -1,3 +1,4 @@
+import { device, detachDevice, rememberDevice, idleMs } from "./privacy";
 import * as Dialog from "@radix-ui/react-dialog";
 import { animate } from "motion/mini";
 import { lazy, Suspense } from "react";
@@ -65,12 +66,24 @@ export default function App({
   api,
   account,
   revision = 0,
+  owner,
 }: {
   initial: Book;
   api?: (s: string, b?: unknown) => Promise<any>;
   account?: ReactNode;
   revision?: number;
+  owner?: string;
 }) {
+  const [detailsOn, setDetails] = state(false),
+    [savingPush, pushBusy] = state(false);
+  useEffect(() => {
+    if (owner)
+      void device()
+        .then((d) =>
+          setDetails(d?.owner === owner && d.details && Date.now() < d.until),
+        )
+        .catch(() => {});
+  }, [owner]);
   const [book, setBook] = state(initial),
     rev = useRef(revision),
     [busy, wait] = state(false),
@@ -838,30 +851,77 @@ export default function App({
                 <button className="primary">Update</button>
               </form>
             )}
+            <h3>Reminder privacy</h3>
+            <small>
+              PayOrbit locks after 15 minutes of inactivity. Unsaved changes
+              will be cleared. Reminders are private by default.
+            </small>
+            <label>
+              <input
+                type="checkbox"
+                checked={detailsOn}
+                disabled={!api || savingPush || hidden}
+                onChange={(e) => setDetails(e.target.checked)}
+              />{" "}
+              Show names and amounts for 15 minutes after enabling on this
+              device
+            </label>
             <button
               className="outline"
-              disabled={!api}
+              disabled={!api || savingPush || hidden}
               onClick={async () => {
+                if (!api || !owner) return;
+                pushBusy(true);
                 try {
-                  if (!api || !("PushManager" in window)) throw Error();
-                  const r = await navigator.serviceWorker.ready;
-                  const sub = await r.pushManager.subscribe({
+                  const reg = await navigator.serviceWorker.ready;
+                  const sub = await reg.pushManager.subscribe({
                     applicationServerKey: import.meta.env.VITE_VAPID_PUBLIC_KEY,
                     userVisibleOnly: true,
                   });
-                  await api("push", sub.toJSON());
-                  say("Reminders enabled on this device");
+                  const result = await api("push", {
+                    subscription: sub.toJSON(),
+                    details: detailsOn,
+                  });
+                  await rememberDevice({
+                    binding: result.binding,
+                    owner,
+                    details: detailsOn,
+                    until: Date.now() + idleMs,
+                  });
+                  say("Reminder settings saved");
                 } catch {
                   warn(
-                    "Check installation, notification permission and push configuration.",
+                    "Could not enable reminders. Check permissions and try again.",
                   );
+                } finally {
+                  pushBusy(false);
                 }
               }}
             >
-              Enable 9 AM IST reminders
+              Enable or update 9 AM IST reminders
+            </button>
+            <button
+              className="outline"
+              disabled={!api || savingPush}
+              onClick={async () => {
+                if (!api) return;
+                pushBusy(true);
+                try {
+                  await api("push", { disable: true });
+                  await detachDevice();
+                  setDetails(false);
+                  say("Reminders disabled");
+                } catch {
+                  warn("Could not finish disabling reminders. Try again.");
+                } finally {
+                  pushBusy(false);
+                }
+              }}
+            >
+              Disable reminders
             </button>
             <small>
-              One device at a time. Notifications include amounts and names.
+              One browser per account. Save changes with Enable or update.
               Auto-paid assumes the scheduled debit went through.
             </small>
             <h3>Data tools</h3>
