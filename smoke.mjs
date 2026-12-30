@@ -22,6 +22,16 @@ try {
       await p.evaluate(() => document.documentElement.scrollWidth),
       width,
     );
+    await p
+      .locator(".cards number-flow-react")
+      .first()
+      .waitFor({ state: "attached" });
+    await p.getByTitle("Privacy mode").click();
+    assert.equal(
+      await p.locator(".cards number-flow-react,.weekBars,.budgetRing").count(),
+      0,
+    );
+    await p.getByTitle("Privacy mode").click();
     await p.getByText("Quick entry").click();
     await p
       .locator("textarea")
@@ -31,8 +41,14 @@ try {
     await p.getByText("Saved", { exact: true }).waitFor();
     await p.getByText("Insights", { exact: true }).click();
     await p.getByText("Daily spending").waitFor();
+    await p.locator(".forecast .recharts-surface").first().waitFor();
+    await p.getByTitle("Privacy mode").click();
+    assert.equal(await p.locator(".forecast,.insights progress").count(), 0);
+    await p.getByTitle("Privacy mode").click();
     await p.getByText("Calendar", { exact: true }).click();
-    await p.locator(".select select").selectOption("Year");
+    if (width > 1100)
+      await p.locator(".viewSwitch").getByText("Year", { exact: true }).click();
+    else await p.locator(".select select").selectOption("Year");
     assert.equal(await p.locator(".months button").count(), 12);
     await p.locator(".months button").first().click();
     await p.locator(".cell").first().click();
