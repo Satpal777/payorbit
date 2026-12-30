@@ -1,4 +1,6 @@
-import brands from "./brands.json";
+import { brandId } from "./brand";
+import { localMarks } from "./marks";
+import { useState } from "react";
 import {
   Fuel,
   Car,
@@ -22,23 +24,19 @@ import {
   Heart,
   PiggyBank,
 } from "lucide-react";
-const library = new Set(brands);
-const aliases: Record<string, string> = {
-  chatgpt: "openai",
-  yt: "youtube",
-  hdfc: "hdfcbank",
-  icici: "icicibank",
-  gpay: "googlepay",
-  jiofiber: "jio",
-  applecombill: "apple",
-  googleone: "google",
-  sbi: "statebankofindia",
-};
-export function Logo({ name, category }: { name: string; category: string }) {
+export function Logo({
+  name,
+  category,
+  method = "",
+}: {
+  name: string;
+  category: string;
+  method?: string;
+}) {
   const s = name.toLowerCase(),
-    words = s.split(/[^a-z0-9]+/).filter(Boolean);
-  const candidates = [words.join(""), words.slice(0, 2).join(""), ...words];
-  const id = candidates.map((x) => aliases[x] || x).find((x) => library.has(x));
+    id = brandId(name, method);
+  const [failed, setFailed] = useState<string>();
+  const show = id && failed !== id;
   const Icon = /petrol|fuel|diesel/.test(s)
     ? Fuel
     : /cab|taxi/.test(s)
@@ -78,10 +76,16 @@ export function Logo({ name, category }: { name: string; category: string }) {
                               } as Record<string, typeof Car>
                             )[category] || Wallet;
   return (
-    <span className={"logo " + (id ? "brand" : "")} aria-hidden>
-      {id ? (
+    <span className={"logo " + (show ? "brand" : "")} aria-hidden>
+      {show ? (
         <img
-          src={(window as any).logos?.[id] || "/logos/" + id + ".svg"}
+          key={id}
+          onError={() => setFailed(id)}
+          src={
+            localMarks.get(id) ||
+            (window as any).logos?.[id] ||
+            "/logos/" + id + ".svg"
+          }
           alt=""
         />
       ) : (
