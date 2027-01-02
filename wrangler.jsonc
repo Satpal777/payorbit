@@ -3,7 +3,7 @@
  "assets":{"directory":"dist","not_found_handling":"single-page-application","run_worker_first":["/api/*"]},
  "ai":{"binding":"AI"},
  "ratelimits":[{"name":"AI_LIMIT","namespace_id":"8471","simple":{"limit":6,"period":60}}],
- "vars":{"APP_ORIGIN":"https://payorbit.example.com"},
+ "vars":{"APP_ORIGIN":"https://payorbit.satpal.io"},
  "d1_databases":[{"binding":"DB","database_name":"payorbit","database_id":"00000000-0000-0000-0000-000000000000"}],
  "triggers":{"crons":["30,35,45 3 * * *"]},
  "queues":{"producers":[{"binding":"PUSH","queue":"payorbit-push"}],"consumers":[{"queue":"payorbit-push","max_batch_size":1,"max_retries":3}]}
